@@ -225,7 +225,8 @@
     if (p instanceof Map) {
       for (const [k, v] of p) m.set(k.toLowerCase(), v);
     } else {
-      for (const k of Object.keys(p)) m.set(k.toLowerCase(), p[k]);
+      const record = p;
+      for (const k of Object.keys(record)) m.set(k.toLowerCase(), record[k]);
     }
     return m;
   }

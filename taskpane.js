@@ -1,5 +1,11 @@
 "use strict";
 (() => {
+  var __defProp = Object.defineProperty;
+  var __export = (target, all) => {
+    for (var name in all)
+      __defProp(target, name, { get: all[name], enumerable: true });
+  };
+
   // ../ppt-rule-engine/src/types.ts
   var RULE_METAS = {
     LEADING_SPACE: {
@@ -225,7 +231,8 @@
     if (p instanceof Map) {
       for (const [k, v] of p) m.set(k.toLowerCase(), v);
     } else {
-      for (const k of Object.keys(p)) m.set(k.toLowerCase(), p[k]);
+      const record = p;
+      for (const k of Object.keys(record)) m.set(k.toLowerCase(), record[k]);
     }
     return m;
   }
@@ -654,8 +661,1061 @@
     return inputs.flatMap((input) => scanText(input, options));
   }
 
+  // src/batch-object/index.ts
+  var batch_object_exports = {};
+  __export(batch_object_exports, {
+    BASE_SHAPE_PATHS: () => BASE_SHAPE_PATHS,
+    CATEGORY_LABELS: () => CATEGORY_LABELS,
+    DEFAULT_BATCH_SIZE: () => DEFAULT_BATCH_SIZE,
+    DEFAULT_PAGE_SIZE: () => DEFAULT_PAGE_SIZE,
+    HIDDEN_FLAG: () => HIDDEN_FLAG,
+    MAX_PAGE_SIZE: () => MAX_PAGE_SIZE,
+    MHUB_TAG_KEYS: () => MHUB_TAG_KEYS,
+    OFF_SLIDE_OFFSET: () => OFF_SLIDE_OFFSET,
+    TAG_AT: () => TAG_AT,
+    TAG_HIDDEN: () => TAG_HIDDEN,
+    TAG_LEFT: () => TAG_LEFT,
+    TAG_PREFIX: () => TAG_PREFIX,
+    TAG_TOP: () => TAG_TOP,
+    anchorOf: () => anchorOf,
+    bucketForHide: () => bucketForHide,
+    buildHideTags: () => buildHideTags,
+    buildShapesLoadPath: () => buildShapesLoadPath,
+    canHaveTextFrame: () => canHaveTextFrame,
+    canHide: () => canHide,
+    chunk: () => chunk,
+    clampNumber: () => clampNumber,
+    classifyShape: () => classifyShape,
+    containsFolded: () => containsFolded,
+    countBySlide: () => countBySlide,
+    deleteObjects: () => deleteObjects,
+    describeHidden: () => describeHidden,
+    describeScan: () => describeScan,
+    detectCapabilities: () => detectCapabilities,
+    detectRuntimeCapabilities: () => detectRuntimeCapabilities,
+    estimateSyncs: () => estimateSyncs,
+    filterHidden: () => filterHidden,
+    findMatches: () => findMatches,
+    foldCase: () => foldCase,
+    groupBySlide: () => groupBySlide,
+    hideObjects: () => hideObjects,
+    inSlideScope: () => inSlideScope,
+    isHideSupported: () => isHideSupported,
+    labelForCategory: () => labelForCategory,
+    makeProgress: () => makeProgress,
+    matchNameReason: () => matchNameReason,
+    matchObjects: () => matchObjects,
+    matchPositionReason: () => matchPositionReason,
+    matchString: () => matchString,
+    matchTextReason: () => matchTextReason,
+    matchTypeReason: () => matchTypeReason,
+    normalizeSearchText: () => normalizeSearchText,
+    normalizeTypeName: () => normalizeTypeName,
+    pickMasterHubTags: () => pickMasterHubTags,
+    planHide: () => planHide,
+    planShow: () => planShow,
+    progressRatio: () => progressRatio,
+    readHidden: () => readHidden,
+    readReferenceObject: () => readReferenceObject,
+    readSelection: () => readSelection,
+    resolveScanOptions: () => resolveScanOptions,
+    scanPresentation: () => scanPresentation,
+    selectSlide: () => selectSlide,
+    shapeLoadPaths: () => shapeLoadPaths,
+    showObjects: () => showObjects,
+    sortForPreview: () => sortForPreview,
+    summarizeShape: () => summarizeShape,
+    toSpaceScanInputs: () => toSpaceScanInputs,
+    trimText: () => trimText,
+    validateCriteria: () => validateCriteria
+  });
+
+  // src/batch-object/normalize.ts
+  var BREAKS = /[\v\r\n]+/g;
+  var WIDE_SPACES = /[\u00a0\u3000]/g;
+  var SPACE_RUNS = /[ \t]+/g;
+  function normalizeSearchText(input) {
+    return input.normalize("NFC").replace(BREAKS, " ").replace(WIDE_SPACES, " ").replace(SPACE_RUNS, " ").trim();
+  }
+  function trimText(input) {
+    return input.trim();
+  }
+  function foldCase(value, caseSensitive) {
+    return caseSensitive ? value : value.toLowerCase();
+  }
+  function matchString(candidate, query, match, caseSensitive) {
+    const q = foldCase(normalizeSearchText(query), caseSensitive);
+    if (q.length === 0) return false;
+    const c = foldCase(normalizeSearchText(candidate), caseSensitive);
+    return match === "exact" ? c === q : c.includes(q);
+  }
+  function clampNumber(value, min, max, fallback) {
+    if (!Number.isFinite(value)) return fallback;
+    return Math.min(max, Math.max(min, value));
+  }
+
+  // src/batch-object/classify.ts
+  var CATEGORY_LABELS = {
+    textBox: "\u6587\u672C\u6846",
+    placeholder: "\u5360\u4F4D\u7B26",
+    shape: "\u666E\u901A\u5F62\u72B6",
+    image: "\u56FE\u7247",
+    line: "\u7EBF\u6761",
+    table: "\u8868\u683C",
+    chart: "\u56FE\u8868",
+    smartArt: "SmartArt",
+    group: "\u7EC4\u5408",
+    media: "\u5A92\u4F53",
+    ole: "OLE \u5BF9\u8C61",
+    model3d: "3D \u6A21\u578B",
+    ink: "\u58A8\u8FF9",
+    other: "\u5176\u4ED6"
+  };
+  var TEXT_FRAME_TYPES = /* @__PURE__ */ new Set([
+    "TextBox",
+    "Placeholder",
+    "GeometricShape",
+    "Freeform",
+    "Callout"
+  ]);
+  function normalizeTypeName(type) {
+    return (type ?? "").toString().trim().toLowerCase();
+  }
+  function canHaveTextFrame(type) {
+    const t = normalizeTypeName(type);
+    for (const allowed of TEXT_FRAME_TYPES) {
+      if (allowed.toLowerCase() === t) return true;
+    }
+    return false;
+  }
+  function classifyShape(type, fillType) {
+    const t = normalizeTypeName(type);
+    const f = (fillType ?? "").toString().toLowerCase();
+    switch (t) {
+      case "textbox":
+        return "textBox";
+      case "placeholder":
+        return "placeholder";
+      case "geometricshape":
+      case "freeform":
+      case "callout":
+        return f === "pictureandtexture" ? "image" : "shape";
+      case "image":
+        return "image";
+      case "line":
+        return "line";
+      case "table":
+        return "table";
+      case "chart":
+        return "chart";
+      case "smartart":
+      case "diagram":
+        return "smartArt";
+      case "group":
+        return "group";
+      case "media":
+        return "media";
+      case "model3d":
+        return "model3d";
+      case "ole":
+        return "ole";
+      case "ink":
+        return "ink";
+      case "graphic":
+      case "contentapp":
+      case "unsupported":
+      default:
+        return "other";
+    }
+  }
+  function labelForCategory(category) {
+    return CATEGORY_LABELS[category] ?? CATEGORY_LABELS.other;
+  }
+  function detectCapabilities(supports) {
+    const has = (version) => {
+      try {
+        return supports("PowerPointApi", version) === true;
+      } catch {
+        return false;
+      }
+    };
+    return {
+      // `shape.tags` collection.
+      tags: has("1.3"),
+      // `shape.zOrderPosition`.
+      zOrder: has("1.8"),
+      // `shape.level` / `shape.group` / `shape.parentGroup`.
+      groupLevel: has("1.8"),
+      // `shape.getTable()` — note this is a METHOD, not a `table` property.
+      tableText: has("1.8")
+    };
+  }
+  function isHideSupported(capabilities) {
+    return capabilities.tags === true;
+  }
+
+  // src/batch-object/matchEngine.ts
+  var EPS = 1e-6;
+  function pt(value) {
+    return Number.isFinite(value) ? value.toFixed(1) : "?";
+  }
+  function inSlideScope(summary, scope) {
+    switch (scope.kind) {
+      case "all":
+        return true;
+      case "current":
+        return summary.slideIndex === scope.currentSlideIndex;
+      case "range":
+        return summary.slideIndex >= scope.from && summary.slideIndex <= scope.to;
+      default:
+        return false;
+    }
+  }
+  function anchorOf(box, anchor) {
+    if (anchor === "topleft") return { x: box.left, y: box.top };
+    return { x: box.left + box.width / 2, y: box.top + box.height / 2 };
+  }
+  function matchPositionReason(summary, criteria) {
+    if (!criteria.includeReferenceSlide && criteria.referenceSlideId) {
+      if (summary.slideId === criteria.referenceSlideId) return null;
+    }
+    if (criteria.compareType && criteria.type && summary.type !== criteria.type) return null;
+    const tolerance = Math.max(0, criteria.tolerance);
+    const a = anchorOf(summary, criteria.anchor);
+    const b = anchorOf(criteria, criteria.anchor);
+    const dx = Math.abs(a.x - b.x);
+    const dy = Math.abs(a.y - b.y);
+    if (dx > tolerance + EPS || dy > tolerance + EPS) return null;
+    if (criteria.compareSize) {
+      const sizeTolerance = Math.max(0, criteria.sizeTolerance);
+      if (Math.abs(summary.width - criteria.width) > sizeTolerance + EPS) return null;
+      if (Math.abs(summary.height - criteria.height) > sizeTolerance + EPS) return null;
+    }
+    const where = criteria.anchor === "center" ? "\u4E2D\u5FC3" : "\u5DE6\u4E0A\u89D2";
+    const sizeNote = criteria.compareSize ? `\uFF0C\u5C3A\u5BF8 \xB1${pt(criteria.sizeTolerance)}pt` : "";
+    return `\u4F4D\u7F6E\u5339\u914D\uFF08${where} ${pt(b.x)}, ${pt(b.y)}\uFF0C\u5BB9\u5DEE \xB1${pt(tolerance)}pt${sizeNote}\uFF09`;
+  }
+  function matchTextReason(summary, criteria) {
+    const c = criteria.text;
+    if (!c) return null;
+    if (summary.textKind !== "frame" || !summary.text) return null;
+    if (!matchString(summary.text, c.query, c.match, c.caseSensitive)) return null;
+    const how = c.match === "exact" ? "\u5B8C\u5168\u5339\u914D" : "\u5305\u542B";
+    return `\u6587\u672C${how}\u300C${c.query.trim()}\u300D`;
+  }
+  function matchNameReason(summary, criteria) {
+    const c = criteria.name;
+    if (!c) return null;
+    if (!matchString(summary.name, c.query, c.match, c.caseSensitive)) return null;
+    const how = c.match === "exact" ? "\u5B8C\u5168\u5339\u914D" : "\u5305\u542B";
+    return `\u540D\u79F0${how}\u300C${c.query.trim()}\u300D`;
+  }
+  function matchTypeReason(summary, criteria) {
+    const wanted = criteria.types ?? [];
+    if (wanted.length === 0) return null;
+    if (!wanted.includes(summary.category)) return null;
+    return `\u7C7B\u578B\uFF1A${labelForCategory(summary.category)}`;
+  }
+  function matchObjects(objects, criteria) {
+    const hits = [];
+    const includeHidden = criteria.includeHidden === true;
+    for (const summary of objects) {
+      if (!inSlideScope(summary, criteria.slideScope)) continue;
+      if (summary.hidden && !includeHidden) continue;
+      let reason = null;
+      switch (criteria.mode) {
+        case "position":
+          reason = criteria.position ? matchPositionReason(summary, criteria.position) : null;
+          break;
+        case "text":
+          reason = matchTextReason(summary, criteria);
+          break;
+        case "name":
+          reason = matchNameReason(summary, criteria);
+          break;
+        case "type":
+          reason = matchTypeReason(summary, criteria);
+          break;
+        default:
+          reason = null;
+      }
+      if (reason !== null) hits.push({ summary, reason });
+    }
+    return hits.sort(compareHits);
+  }
+  function compareHits(a, b) {
+    if (a.summary.slideIndex !== b.summary.slideIndex) return a.summary.slideIndex - b.summary.slideIndex;
+    const az = a.summary.zOrderPosition;
+    const bz = b.summary.zOrderPosition;
+    if (az !== void 0 && bz !== void 0 && az !== bz) return az - bz;
+    if (a.summary.name !== b.summary.name) return a.summary.name < b.summary.name ? -1 : 1;
+    return a.summary.shapeId < b.summary.shapeId ? -1 : a.summary.shapeId > b.summary.shapeId ? 1 : 0;
+  }
+  function validateCriteria(criteria) {
+    const problems = [];
+    const scope = criteria.slideScope;
+    if (scope.kind === "range") {
+      if (!Number.isInteger(scope.from) || !Number.isInteger(scope.to)) {
+        problems.push("\u9875\u7801\u8303\u56F4\u5FC5\u987B\u662F\u6574\u6570");
+      } else if (scope.from < 1 || scope.to < scope.from) {
+        problems.push("\u9875\u7801\u8303\u56F4\u65E0\u6548");
+      }
+    }
+    if (scope.kind === "current" && (!Number.isInteger(scope.currentSlideIndex) || scope.currentSlideIndex < 1)) {
+      problems.push("\u672A\u8BFB\u53D6\u5230\u5F53\u524D\u9875");
+    }
+    switch (criteria.mode) {
+      case "position": {
+        const p = criteria.position;
+        if (!p) {
+          problems.push("\u7F3A\u5C11\u53C2\u8003\u5BF9\u8C61\u4F4D\u7F6E");
+          break;
+        }
+        if (![p.left, p.top, p.width, p.height].every(Number.isFinite)) {
+          problems.push("\u53C2\u8003\u5BF9\u8C61\u5750\u6807\u4E0D\u53EF\u7528");
+        }
+        if (!Number.isFinite(p.tolerance) || p.tolerance < 0) problems.push("\u4F4D\u7F6E\u5BB9\u5DEE\u65E0\u6548");
+        if (p.compareSize && (!Number.isFinite(p.sizeTolerance) || p.sizeTolerance < 0)) {
+          problems.push("\u5C3A\u5BF8\u5BB9\u5DEE\u65E0\u6548");
+        }
+        break;
+      }
+      case "text":
+        if (!criteria.text || normalizeSearchText(criteria.text.query).length === 0) {
+          problems.push("\u8BF7\u8F93\u5165\u8981\u641C\u7D22\u7684\u6587\u672C");
+        }
+        break;
+      case "name":
+        if (!criteria.name || normalizeSearchText(criteria.name.query).length === 0) {
+          problems.push("\u8BF7\u8F93\u5165\u5BF9\u8C61\u540D\u79F0");
+        }
+        break;
+      case "type":
+        if (!criteria.types || criteria.types.length === 0) problems.push("\u8BF7\u81F3\u5C11\u9009\u62E9\u4E00\u79CD\u5BF9\u8C61\u7C7B\u578B");
+        break;
+      default:
+        problems.push("\u672A\u77E5\u7684\u5904\u7406\u65B9\u5F0F");
+    }
+    return problems;
+  }
+  function countBySlide(hits) {
+    const slides = /* @__PURE__ */ new Set();
+    for (const hit of hits) slides.add(hit.summary.slideIndex);
+    return { slides: slides.size, shapes: hits.length };
+  }
+  function containsFolded(haystack, needle) {
+    return foldCase(normalizeSearchText(haystack), false).includes(foldCase(normalizeSearchText(needle), false));
+  }
+
+  // src/batch-object/hideProtocol.ts
+  var TAG_PREFIX = "MHUB_";
+  var TAG_HIDDEN = "MHUB_HIDDEN";
+  var TAG_LEFT = "MHUB_LEFT";
+  var TAG_TOP = "MHUB_TOP";
+  var TAG_AT = "MHUB_AT";
+  var MHUB_TAG_KEYS = [TAG_HIDDEN, TAG_LEFT, TAG_TOP, TAG_AT];
+  var OFF_SLIDE_OFFSET = 2e4;
+  var HIDDEN_FLAG = "1";
+  function parseCoord(raw) {
+    if (raw === void 0) return Number.NaN;
+    const trimmed = raw.trim();
+    if (trimmed === "") return Number.NaN;
+    const value = Number(trimmed);
+    return Number.isFinite(value) ? value : Number.NaN;
+  }
+  function pickMasterHubTags(tags) {
+    const out = {};
+    if (!tags) return out;
+    for (const key of Object.keys(tags)) {
+      const upper = key.toUpperCase();
+      if (upper.startsWith(TAG_PREFIX)) out[upper] = tags[key];
+    }
+    return out;
+  }
+  function readHidden(tags) {
+    if (!tags) return void 0;
+    const flag = tags[TAG_HIDDEN];
+    if (flag !== HIDDEN_FLAG) return void 0;
+    return {
+      kind: "offslide",
+      left: parseCoord(tags[TAG_LEFT]),
+      top: parseCoord(tags[TAG_TOP]),
+      at: tags[TAG_AT] ?? ""
+    };
+  }
+  function buildHideTags(mark) {
+    return {
+      [TAG_HIDDEN]: HIDDEN_FLAG,
+      [TAG_LEFT]: String(mark.left),
+      [TAG_TOP]: String(mark.top),
+      [TAG_AT]: mark.at
+    };
+  }
+  function canHide(summary, capabilities) {
+    return isHideSupported(capabilities) && !summary.hidden;
+  }
+  function planHide(summary, capabilities, now = /* @__PURE__ */ new Date()) {
+    if (!canHide(summary, capabilities)) return null;
+    if (!Number.isFinite(summary.left) || !Number.isFinite(summary.top)) return null;
+    const mark = {
+      kind: "offslide",
+      left: summary.left,
+      top: summary.top,
+      at: now.toISOString()
+    };
+    const width = Number.isFinite(summary.width) ? Math.max(0, summary.width) : 0;
+    const newLeft = -(OFF_SLIDE_OFFSET + width);
+    return {
+      slideIndex: summary.slideIndex,
+      slideId: summary.slideId,
+      shapeId: summary.shapeId,
+      name: summary.name,
+      left: newLeft,
+      top: summary.top,
+      tags: buildHideTags(mark),
+      originalLeft: mark.left,
+      originalTop: mark.top
+    };
+  }
+  function planShow(summary) {
+    const mark = summary.hidden;
+    if (!mark) return { ok: false, reason: "\u8BE5\u5BF9\u8C61\u6CA1\u6709\u88AB Master Hub \u9690\u85CF" };
+    if (!Number.isFinite(mark.left) || !Number.isFinite(mark.top)) {
+      return { ok: false, reason: "\u9690\u85CF\u8BB0\u5F55\u7F3A\u5C11\u539F\u59CB\u5750\u6807\uFF0C\u65E0\u6CD5\u7CBE\u786E\u6062\u590D" };
+    }
+    return {
+      ok: true,
+      plan: {
+        slideIndex: summary.slideIndex,
+        slideId: summary.slideId,
+        shapeId: summary.shapeId,
+        name: summary.name,
+        left: mark.left,
+        top: mark.top,
+        removeKeys: [TAG_HIDDEN, TAG_LEFT, TAG_TOP, TAG_AT]
+      }
+    };
+  }
+  function describeHidden(mark) {
+    if (!mark) return "";
+    const left = Number.isFinite(mark.left) ? mark.left.toFixed(1) : "?";
+    const top = Number.isFinite(mark.top) ? mark.top.toFixed(1) : "?";
+    return `\u5DF2\u9690\u85CF\uFF08\u539F\u4F4D\u7F6E ${left}, ${top}\uFF09`;
+  }
+  function filterHidden(objects) {
+    return objects.filter((o) => o.hidden !== void 0);
+  }
+  function bucketForHide(objects, capabilities) {
+    const hideable = [];
+    const alreadyHidden = [];
+    const unsupported = [];
+    for (const o of objects) {
+      if (o.hidden) alreadyHidden.push(o);
+      else if (canHide(o, capabilities)) hideable.push(o);
+      else unsupported.push(o);
+    }
+    return { hideable, alreadyHidden, unsupported };
+  }
+
+  // src/batch-object/scanPlan.ts
+  var DEFAULT_PAGE_SIZE = 25;
+  var MAX_PAGE_SIZE = 100;
+  function chunk(items, size) {
+    const pageSize = Number.isFinite(size) && size >= 1 ? Math.min(MAX_PAGE_SIZE, Math.floor(size)) : DEFAULT_PAGE_SIZE;
+    const out = [];
+    for (let i = 0; i < items.length; i += pageSize) {
+      out.push(items.slice(i, i + pageSize));
+    }
+    return out;
+  }
+  var BASE_SHAPE_PATHS = [
+    "items/id",
+    "items/name",
+    "items/type",
+    "items/left",
+    "items/top",
+    "items/width",
+    "items/height",
+    "items/fill/type"
+  ];
+  function shapeLoadPaths(capabilities, needTags) {
+    const paths = [...BASE_SHAPE_PATHS];
+    if (capabilities.zOrder) paths.push("items/zOrderPosition");
+    if (capabilities.groupLevel) paths.push("items/level");
+    if (needTags && capabilities.tags) {
+      paths.push("items/tags/items/key", "items/tags/items/value");
+    }
+    return paths;
+  }
+  function buildShapesLoadPath(capabilities, needTags) {
+    return shapeLoadPaths(capabilities, needTags).join(",");
+  }
+  function estimateSyncs(totalSlides, pageSize, needTextOrTags, quality = "typical") {
+    const pages = chunk(new Array(Math.max(0, totalSlides)).fill(0), pageSize).length;
+    if (pages === 0) return 1;
+    const layers = needTextOrTags ? 2 : 1;
+    const perPage = quality === "worst-case" && needTextOrTags ? layers + 1 : layers;
+    return 1 + pages * perPage;
+  }
+  function progressRatio(scannedSlides, totalSlides) {
+    if (totalSlides <= 0) return 1;
+    return Math.min(1, Math.max(0, scannedSlides / totalSlides));
+  }
+  function makeProgress(phase, scannedSlides, totalSlides, shapes) {
+    return { phase, scannedSlides, totalSlides, shapes };
+  }
+  function resolveScanOptions(partial, capabilities) {
+    const pageSize = Number.isFinite(partial.pageSize) && partial.pageSize >= 1 ? Math.min(MAX_PAGE_SIZE, Math.floor(partial.pageSize)) : DEFAULT_PAGE_SIZE;
+    return {
+      pageSize,
+      needText: partial.needText !== false,
+      needTags: partial.needTags !== false,
+      capabilities
+    };
+  }
+  function sortForPreview(objects) {
+    return [...objects].sort((a, b) => {
+      if (a.slideIndex !== b.slideIndex) return a.slideIndex - b.slideIndex;
+      const az = a.zOrderPosition;
+      const bz = b.zOrderPosition;
+      if (az !== void 0 && bz !== void 0 && az !== bz) return az - bz;
+      if (a.name !== b.name) return a.name < b.name ? -1 : 1;
+      return a.shapeId < b.shapeId ? -1 : a.shapeId > b.shapeId ? 1 : 0;
+    });
+  }
+  function groupBySlide(objects) {
+    const map = /* @__PURE__ */ new Map();
+    for (const object of sortForPreview(objects)) {
+      const list = map.get(object.slideIndex);
+      if (list) list.push(object);
+      else map.set(object.slideIndex, [object]);
+    }
+    return map;
+  }
+  function describeScan(objects) {
+    const slides = new Set(objects.map((o) => o.slideIndex)).size;
+    const groups = objects.filter((o) => o.category === "group").length;
+    const hidden = objects.filter((o) => o.hidden).length;
+    const parts = [`${slides} \u9875`, `${objects.length} \u4E2A\u5BF9\u8C61`];
+    if (groups > 0) parts.push(`\u5176\u4E2D ${groups} \u4E2A\u7EC4\u5408`);
+    if (hidden > 0) parts.push(`${hidden} \u4E2A\u5DF2\u9690\u85CF`);
+    return parts.join(" \xB7 ");
+  }
+
+  // src/batch-object/scanner.ts
+  function hostSupports(requirementSet, version) {
+    try {
+      const office = globalThis.Office;
+      const requirements = office?.context?.requirements;
+      if (!requirements || typeof requirements.isSetSupported !== "function") return false;
+      return requirements.isSetSupported(requirementSet, version) === true;
+    } catch {
+      return false;
+    }
+  }
+  function detectRuntimeCapabilities() {
+    return detectCapabilities(hostSupports);
+  }
+  function readTagBag(shape) {
+    const out = {};
+    try {
+      const items = shape.tags?.items;
+      if (Array.isArray(items)) {
+        for (const tag of items) {
+          const key = tag?.key;
+          const value = tag?.value;
+          if (typeof key === "string" && typeof value === "string") out[key] = value;
+        }
+      }
+    } catch {
+    }
+    return out;
+  }
+  function summarizeShape(shape, slideIndex, slideId, capabilities) {
+    const fillType = (() => {
+      try {
+        return shape.fill?.type;
+      } catch {
+        return void 0;
+      }
+    })();
+    const type = String(shape.type ?? "Unsupported");
+    const tags = readTagBag(shape);
+    const summary = {
+      slideIndex,
+      slideId,
+      shapeId: String(shape.id),
+      name: String(shape.name ?? ""),
+      type,
+      category: classifyShape(type, fillType),
+      left: Number(shape.left ?? 0),
+      top: Number(shape.top ?? 0),
+      width: Number(shape.width ?? 0),
+      height: Number(shape.height ?? 0),
+      textKind: "none",
+      fillType,
+      tags
+    };
+    if (capabilities.zOrder) {
+      const z = Number(shape.zOrderPosition);
+      if (Number.isFinite(z)) summary.zOrderPosition = z;
+    }
+    if (capabilities.groupLevel) {
+      const level = Number(shape.level);
+      if (Number.isFinite(level)) summary.level = level;
+    }
+    const hidden = readHidden(tags);
+    if (hidden) summary.hidden = hidden;
+    return summary;
+  }
+  async function scanPresentation(options = {}, onProgress) {
+    const capabilities = options.capabilities ?? detectRuntimeCapabilities();
+    const opts = resolveScanOptions({ ...options, capabilities }, capabilities);
+    const loadPath = buildShapesLoadPath(capabilities, opts.needTags);
+    const objects = [];
+    let syncs = 0;
+    let degraded = false;
+    let degradedReason;
+    let totalSlides = 0;
+    await PowerPoint.run(async (context) => {
+      const slides = context.presentation.slides;
+      slides.load("items/id");
+      await context.sync();
+      syncs += 1;
+      const slideIds = slides.items.map((slide) => String(slide.id));
+      totalSlides = slideIds.length;
+      const indexById = /* @__PURE__ */ new Map();
+      slideIds.forEach((id, index) => indexById.set(id, index + 1));
+      onProgress?.(makeProgress("slides", 0, slideIds.length, 0));
+      const pages = chunk(slideIds, opts.pageSize);
+      let scannedSlides = 0;
+      for (const pageIds of pages) {
+        const pageSlides = pageIds.map((id) => ({ id, slide: slides.getItem(id) }));
+        for (const entry of pageSlides) entry.slide.shapes.load(loadPath);
+        await context.sync();
+        syncs += 1;
+        const pageShapes = [];
+        for (const entry of pageSlides) {
+          const slideIndex = indexById.get(entry.id) ?? 0;
+          const shapes = entry.slide.shapes.items ?? [];
+          for (const shape of shapes) {
+            const summary = summarizeShape(shape, slideIndex, entry.id, capabilities);
+            pageShapes.push({ summary, shape });
+          }
+        }
+        if (opts.needText || opts.needTags && capabilities.tags) {
+          let tagsQueued = 0;
+          for (const item of pageShapes) {
+            if (opts.needText && canHaveTextFrame(item.summary.type)) {
+              try {
+                const frame = item.shape.textFrame;
+                frame.load("hasText");
+                frame.textRange.load("text");
+                item.frame = frame;
+                item.summary.textKind = "frame";
+              } catch {
+              }
+            }
+            if (opts.needTags && capabilities.tags) {
+              try {
+                item.shape.tags.load("items/key,items/value");
+                tagsQueued += 1;
+              } catch {
+              }
+            }
+          }
+          try {
+            await context.sync();
+            syncs += 1;
+            let tagsArrived = 0;
+            for (const item of pageShapes) {
+              if (item.frame) {
+                item.summary.text = item.frame.hasText ? String(item.frame.textRange.text ?? "") : "";
+              }
+              if (Array.isArray(item.shape.tags?.items)) tagsArrived += 1;
+              item.summary.tags = pickMasterHubTags(readTagBag(item.shape));
+              const hidden = readHidden(item.summary.tags);
+              if (hidden) item.summary.hidden = hidden;
+              else delete item.summary.hidden;
+            }
+            if (tagsQueued > 0 && tagsArrived === 0) {
+              degraded = true;
+              degradedReason = degradedReason ?? "\u6807\u7B7E\u6570\u636E\u672A\u8FD4\u56DE\uFF0C\u9690\u85CF\u72B6\u6001\u4E0D\u53EF\u7528";
+            }
+          } catch (error) {
+            degraded = true;
+            degradedReason = error instanceof Error ? error.message : String(error);
+            try {
+              for (const item of pageShapes) {
+                if (item.frame) {
+                  item.frame.load("hasText");
+                  item.frame.textRange.load("text");
+                }
+              }
+              await context.sync();
+              syncs += 1;
+              for (const item of pageShapes) {
+                if (item.frame) {
+                  item.summary.text = item.frame.hasText ? String(item.frame.textRange.text ?? "") : "";
+                }
+              }
+            } catch {
+              for (const item of pageShapes) {
+                item.summary.textKind = "none";
+                delete item.summary.text;
+              }
+            }
+          }
+        }
+        for (const item of pageShapes) objects.push(item.summary);
+        scannedSlides += pageIds.length;
+        onProgress?.(makeProgress("text", scannedSlides, slideIds.length, objects.length));
+      }
+    });
+    onProgress?.(makeProgress("done", totalSlides, totalSlides, objects.length));
+    return { objects: sortForPreview(objects), syncs, degraded, degradedReason };
+  }
+  function toSpaceScanInputs(objects) {
+    const inputs = [];
+    for (const object of objects) {
+      if (object.textKind !== "frame") continue;
+      const text = object.text ?? "";
+      if (text.length === 0) continue;
+      inputs.push({
+        slideIndex: object.slideIndex,
+        slideId: object.slideId,
+        shapeId: object.shapeId,
+        shapeName: object.name,
+        text
+      });
+    }
+    return inputs;
+  }
+
+  // src/batch-object/selectionReader.ts
+  var SELECTION_LOAD_PATHS = "items/id,items/name,items/type,items/left,items/top,items/width,items/height,items/fill/type";
+  async function readSelection(capabilities) {
+    const caps = capabilities ?? detectRuntimeCapabilities();
+    let snapshot = null;
+    await PowerPoint.run(async (context) => {
+      const presentation = context.presentation;
+      const selectedSlides = presentation.getSelectedSlides();
+      selectedSlides.load("items/id");
+      const selectedShapes = presentation.getSelectedShapes();
+      selectedShapes.load(SELECTION_LOAD_PATHS);
+      const allSlides = presentation.slides;
+      allSlides.load("items/id");
+      await context.sync();
+      const active = selectedSlides.items?.[0];
+      if (!active) return;
+      const slideIds = allSlides.items.map((slide) => String(slide.id));
+      const index = slideIds.indexOf(String(active.id));
+      const objects = [];
+      for (const shape of selectedShapes.items ?? []) {
+        const summary = summarizeShape(shape, index >= 0 ? index + 1 : 0, String(active.id), caps);
+        if (canHaveTextFrame(summary.type)) {
+          try {
+            const frame = shape.textFrame;
+            frame.load("hasText");
+            frame.textRange.load("text");
+            if (caps.tags) {
+              try {
+                shape.tags.load("items/key,items/value");
+              } catch {
+              }
+            }
+            await context.sync();
+            summary.textKind = "frame";
+            summary.text = frame.hasText ? String(frame.textRange.text ?? "") : "";
+          } catch {
+            summary.textKind = "none";
+          }
+        }
+        objects.push(summary);
+      }
+      snapshot = {
+        currentSlideId: String(active.id),
+        currentSlideIndex: index >= 0 ? index + 1 : 0,
+        objects
+      };
+    });
+    return snapshot;
+  }
+  async function readReferenceObject(capabilities) {
+    const snapshot = await readSelection(capabilities);
+    if (!snapshot || snapshot.objects.length === 0) return null;
+    return { reference: snapshot.objects[0], snapshot };
+  }
+
+  // src/batch-object/executor.ts
+  var DEFAULT_BATCH_SIZE = 25;
+  function batchSizeOf(options) {
+    const size = options.batchSize;
+    return Number.isFinite(size) && size >= 1 ? Math.floor(size) : DEFAULT_BATCH_SIZE;
+  }
+  function messageOf(error) {
+    if (error instanceof Error) return error.message;
+    return String(error);
+  }
+  function failure(summary, message) {
+    return {
+      slideIndex: summary.slideIndex,
+      shapeId: summary.shapeId,
+      name: summary.name,
+      message
+    };
+  }
+  async function runInBatches(items, batchSize, runBatch, onProgress) {
+    const total = items.length;
+    for (let start = 0; start < total; start += batchSize) {
+      const batch = items.slice(start, start + batchSize);
+      await runBatch(batch);
+      onProgress?.(Math.min(total, start + batch.length), total);
+    }
+  }
+  function resolveShape(slides, summary) {
+    const shapes = slides.getItem(summary.slideId).shapes;
+    if (typeof shapes.getItemOrNullObject === "function") {
+      return { shape: shapes.getItemOrNullObject(summary.shapeId), nullable: true };
+    }
+    return { shape: shapes.getItem(summary.shapeId), nullable: false };
+  }
+  async function deleteObjects(objects, options = {}) {
+    const report = { deleted: 0, skipped: 0, failures: [] };
+    if (objects.length === 0) return report;
+    const size = batchSizeOf(options);
+    await runInBatches(
+      objects,
+      size,
+      async (batch) => {
+        try {
+          await PowerPoint.run(async (context) => {
+            const slides = context.presentation.slides;
+            const refs = batch.map((summary) => ({ summary, ...resolveShape(slides, summary) }));
+            await context.sync();
+            for (const ref of refs) {
+              if (ref.nullable) {
+                if (ref.shape.isNullObject) {
+                  report.skipped += 1;
+                  continue;
+                }
+              }
+              ref.shape.delete();
+              report.deleted += 1;
+            }
+            await context.sync();
+          });
+        } catch {
+          for (const summary of batch) {
+            try {
+              await PowerPoint.run(async (context) => {
+                const ref = resolveShape(context.presentation.slides, summary);
+                ref.shape.delete();
+                await context.sync();
+              });
+              report.deleted += 1;
+            } catch (error) {
+              report.failures.push(failure(summary, messageOf(error)));
+            }
+          }
+        }
+      },
+      options.onProgress
+    );
+    return report;
+  }
+  async function hideObjects(objects, capabilities, options = {}) {
+    const report = { hidden: 0, restored: 0, skipped: 0, failures: [] };
+    if (objects.length === 0) return report;
+    if (!capabilities.tags) {
+      for (const summary of objects) {
+        report.failures.push(failure(summary, "\u5F53\u524D PowerPoint \u7248\u672C\u4E0D\u652F\u6301\u6807\u7B7E API\uFF0C\u65E0\u6CD5\u4F7F\u7528\u6807\u8BB0\u9690\u85CF"));
+      }
+      return report;
+    }
+    const plans = [];
+    for (const summary of objects) {
+      const plan = planHide(summary, capabilities);
+      if (plan) plans.push({ summary, plan });
+      else report.skipped += 1;
+    }
+    if (plans.length === 0) return report;
+    const size = batchSizeOf(options);
+    await runInBatches(
+      plans,
+      size,
+      async (batch) => {
+        try {
+          await PowerPoint.run(async (context) => {
+            const slides = context.presentation.slides;
+            const refs = batch.map(({ summary, plan }) => ({
+              summary,
+              plan,
+              ...resolveShape(slides, summary)
+            }));
+            await context.sync();
+            const alive = refs.filter((ref) => {
+              if (ref.nullable && ref.shape.isNullObject) {
+                report.skipped += 1;
+                return false;
+              }
+              return true;
+            });
+            if (alive.length === 0) return;
+            for (const ref of alive) ref.shape.load("left,top");
+            await context.sync();
+            for (const ref of alive) {
+              const left = Number(ref.shape.left);
+              const top = Number(ref.shape.top);
+              const mark = {
+                kind: "offslide",
+                left: Number.isFinite(left) ? left : ref.plan.originalLeft,
+                top: Number.isFinite(top) ? top : ref.plan.originalTop,
+                at: ref.plan.tags[TAG_AT] ?? (/* @__PURE__ */ new Date()).toISOString()
+              };
+              const tags = buildHideTags(mark);
+              for (const key of Object.keys(tags)) ref.shape.tags.add(key, tags[key]);
+              ref.shape.left = ref.plan.left;
+              ref.shape.top = mark.top;
+            }
+            await context.sync();
+            report.hidden += alive.length;
+          });
+        } catch {
+          for (const { summary, plan } of batch) {
+            try {
+              await PowerPoint.run(async (context) => {
+                const ref = resolveShape(context.presentation.slides, summary);
+                await context.sync();
+                if (ref.nullable && ref.shape.isNullObject) {
+                  report.skipped += 1;
+                  return;
+                }
+                ref.shape.load("left,top");
+                await context.sync();
+                const left = Number(ref.shape.left);
+                const top = Number(ref.shape.top);
+                const mark = {
+                  kind: "offslide",
+                  left: Number.isFinite(left) ? left : plan.originalLeft,
+                  top: Number.isFinite(top) ? top : plan.originalTop,
+                  at: plan.tags[TAG_AT] ?? (/* @__PURE__ */ new Date()).toISOString()
+                };
+                const tags = buildHideTags(mark);
+                for (const key of Object.keys(tags)) ref.shape.tags.add(key, tags[key]);
+                ref.shape.left = plan.left;
+                ref.shape.top = mark.top;
+                await context.sync();
+                report.hidden += 1;
+              });
+            } catch (error) {
+              report.failures.push(failure(summary, messageOf(error)));
+            }
+          }
+        }
+      },
+      options.onProgress
+    );
+    return report;
+  }
+  async function showObjects(objects, options = {}) {
+    const report = { hidden: 0, restored: 0, skipped: 0, failures: [] };
+    if (objects.length === 0) return report;
+    const plans = [];
+    for (const summary of objects) {
+      const result = planShow(summary);
+      if (result.ok) {
+        plans.push({
+          summary,
+          left: result.plan.left,
+          top: result.plan.top,
+          removeKeys: result.plan.removeKeys
+        });
+      } else if (summary.hidden) {
+        report.failures.push(failure(summary, result.reason));
+      } else {
+        report.skipped += 1;
+      }
+    }
+    if (plans.length === 0) return report;
+    const size = batchSizeOf(options);
+    await runInBatches(
+      plans,
+      size,
+      async (batch) => {
+        try {
+          await PowerPoint.run(async (context) => {
+            const slides = context.presentation.slides;
+            const refs = batch.map(({ summary, left, top, removeKeys }) => ({
+              summary,
+              left,
+              top,
+              removeKeys,
+              ...resolveShape(slides, summary)
+            }));
+            for (const ref of refs) {
+              if (ref.nullable && ref.shape.isNullObject) continue;
+              ref.shape.left = ref.left;
+              ref.shape.top = ref.top;
+              for (const key of ref.removeKeys) ref.shape.tags.delete(key);
+            }
+            await context.sync();
+            for (const ref of refs) {
+              if (ref.nullable && ref.shape.isNullObject) report.skipped += 1;
+              else report.restored += 1;
+            }
+          });
+        } catch {
+          for (const { summary, left, top, removeKeys } of batch) {
+            try {
+              await PowerPoint.run(async (context) => {
+                const ref = resolveShape(context.presentation.slides, summary);
+                ref.shape.left = left;
+                ref.shape.top = top;
+                for (const key of removeKeys) ref.shape.tags.delete(key);
+                await context.sync();
+              });
+              report.restored += 1;
+            } catch (error) {
+              report.failures.push(failure(summary, messageOf(error)));
+            }
+          }
+        }
+      },
+      options.onProgress
+    );
+    return report;
+  }
+  async function selectSlide(slideId) {
+    if (!slideId) return;
+    await PowerPoint.run(async (context) => {
+      context.presentation.setSelectedSlides([slideId]);
+      await context.sync();
+    });
+  }
+
+  // src/batch-object/index.ts
+  async function findMatches(criteria, options = {}, onProgress) {
+    const problems = validateCriteria(criteria);
+    if (problems.length > 0) {
+      throw new Error(problems.join("\uFF1B"));
+    }
+    const scan = await scanPresentation(
+      {
+        ...options,
+        // Text is the expensive layer: only pay for it when the mode needs it.
+        needText: options.needText ?? criteria.mode === "text"
+      },
+      onProgress
+    );
+    const hits = matchObjects(scan.objects, criteria);
+    const counts = countBySlide(hits);
+    return { ...scan, hits, slides: counts.slides, shapes: counts.shapes, all: scan.objects };
+  }
+
   // src/taskpane.ts
   var $ = (id) => document.getElementById(id);
+  window.MasterHub = batch_object_exports;
   async function getSelectedText() {
     let text = null;
     await PowerPoint.run(async (context) => {
@@ -681,40 +1741,12 @@
     });
     return converted;
   }
-  async function collectInputs() {
-    const inputs = [];
-    await PowerPoint.run(async (context) => {
-      const slides = context.presentation.slides;
-      slides.load("items");
-      await context.sync();
-      for (let i = 0; i < slides.items.length; i++) {
-        const slide = slides.items[i];
-        slide.load("id");
-        slide.shapes.load("items");
-        await context.sync();
-        for (const shape of slide.shapes.items) {
-          try {
-            const tf = shape.textFrame;
-            tf.load("hasText");
-            shape.load("id,name");
-            await context.sync();
-            if (!tf.hasText) continue;
-            tf.textRange.load("text");
-            await context.sync();
-            inputs.push({
-              slideIndex: i + 1,
-              slideId: slide.id,
-              shapeId: shape.id,
-              shapeName: shape.name,
-              text: tf.textRange.text
-              // \v=段落，\r/\n=软换行
-            });
-          } catch {
-          }
-        }
-      }
-    });
-    return inputs;
+  async function collectInputs(onProgress) {
+    const result = await scanPresentation(
+      { pageSize: 25, needText: true, needTags: false },
+      onProgress
+    );
+    return toSpaceScanInputs(result.objects);
   }
   async function locate(issue) {
     if (!issue.slideId) return;
@@ -768,11 +1800,19 @@
       }
     });
     $("btn-scan").addEventListener("click", async () => {
-      $("scan-summary").textContent = "\u626B\u63CF\u4E2D\u2026";
+      const summary = $("scan-summary");
+      summary.textContent = "\u626B\u63CF\u4E2D\u2026";
       try {
-        renderIssues(scanTexts(await collectInputs()));
+        const issues = scanTexts(
+          await collectInputs((progress) => {
+            if (progress.phase === "text" && progress.totalSlides > 0) {
+              summary.textContent = `\u626B\u63CF\u4E2D\u2026 ${progress.scannedSlides}/${progress.totalSlides} \u9875`;
+            }
+          })
+        );
+        renderIssues(issues);
       } catch (e) {
-        $("scan-summary").textContent = "\u626B\u63CF\u5931\u8D25\uFF1A" + String(e);
+        summary.textContent = "\u626B\u63CF\u5931\u8D25\uFF1A" + String(e);
       }
     });
     $("btn-clear").addEventListener("click", () => renderIssues([]));
