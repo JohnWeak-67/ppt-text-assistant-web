@@ -154,7 +154,27 @@
     ui: "UI",
     unesco: "UNESCO",
     ux: "UX",
-    xml: "XML"
+    xml: "XML",
+    // Common business / tech acronyms that the all-caps normaliser would
+    // otherwise turn into "Ibm", "Ceo", ...
+    ceo: "CEO",
+    cfo: "CFO",
+    crm: "CRM",
+    cto: "CTO",
+    cpu: "CPU",
+    erp: "ERP",
+    faq: "FAQ",
+    gpu: "GPU",
+    ibm: "IBM",
+    kpi: "KPI",
+    led: "LED",
+    pdf: "PDF",
+    qa: "QA",
+    roi: "ROI",
+    seo: "SEO",
+    url: "URL",
+    usb: "USB",
+    vpn: "VPN"
   };
   var SPLIT_DELIMITERS = /* @__PURE__ */ new Set(["-", ":", "/"]);
   function isSplitDelimiter(c) {
@@ -241,6 +261,27 @@
     }
     return void 0;
   }
+  function isPredominantlyUpper(input) {
+    let upper = 0;
+    let lower = 0;
+    for (let i = 0; i < input.length; i += 1) {
+      const c = input[i];
+      if (c >= "A" && c <= "Z") upper += 1;
+      else if (c >= "a" && c <= "z") lower += 1;
+    }
+    const total = upper + lower;
+    return total >= 2 && upper / total >= 0.9;
+  }
+  function isAllCapsWord(word) {
+    let letters = 0;
+    for (let i = 0; i < word.length; i += 1) {
+      const c = word[i];
+      if (c >= "a" && c <= "z") return false;
+      if (c >= "A" && c <= "Z") letters += 1;
+      else if (c >= "0" && c <= "9") return false;
+    }
+    return letters >= 2;
+  }
   function transformWord(word, ctx) {
     const protectedWord = lookupProtected(word, ctx.protectedMap);
     if (protectedWord !== void 0) return protectedWord;
@@ -248,11 +289,13 @@
       return ctx.forceCap ? capitalizeFirst(word) : word.toLowerCase();
     }
     if (ctx.forceCap) {
+      if (ctx.allCaps && isAllCapsWord(word)) return capitalizeFirstLowerRest(word);
       return ctx.forceLower ? capitalizeFirstLowerRest(word) : capitalizeFirst(word);
     }
     if (ctx.minor.has(word.toLowerCase())) {
       return word.toLowerCase();
     }
+    if (ctx.allCaps && isAllCapsWord(word)) return capitalizeFirstLowerRest(word);
     return ctx.forceLower ? capitalizeFirstLowerRest(word) : capitalizeFirst(word);
   }
   function toTitleCase(input, options = {}) {
@@ -264,6 +307,8 @@
     const capLast = options.capitalizeLastWord ?? true;
     const capAfterColon = options.capitalizeAfterColon ?? true;
     const forceLower = options.forceLowercase ?? false;
+    const allCapsOption = options.normalizeAllCaps ?? "auto";
+    const allCaps = allCapsOption === true || allCapsOption === "auto" && isPredominantlyUpper(input);
     const tokens = tokenize(input);
     const wordIndices = [];
     for (let k = 0; k < tokens.length; k += 1) {
@@ -289,7 +334,7 @@
       const isLast = k === lastIdx;
       const forceCap = isFirst && capFirst || isLast && capLast || pendingCap;
       out.push(
-        t.kind === "protected" ? t.value : transformWord(t.value, { minor, protectedMap, forceLower, forceCap })
+        t.kind === "protected" ? t.value : transformWord(t.value, { minor, protectedMap, forceLower, forceCap, allCaps })
       );
       pendingCap = false;
     }

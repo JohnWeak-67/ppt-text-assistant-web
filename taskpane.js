@@ -160,7 +160,27 @@
     ui: "UI",
     unesco: "UNESCO",
     ux: "UX",
-    xml: "XML"
+    xml: "XML",
+    // Common business / tech acronyms that the all-caps normaliser would
+    // otherwise turn into "Ibm", "Ceo", ...
+    ceo: "CEO",
+    cfo: "CFO",
+    crm: "CRM",
+    cto: "CTO",
+    cpu: "CPU",
+    erp: "ERP",
+    faq: "FAQ",
+    gpu: "GPU",
+    ibm: "IBM",
+    kpi: "KPI",
+    led: "LED",
+    pdf: "PDF",
+    qa: "QA",
+    roi: "ROI",
+    seo: "SEO",
+    url: "URL",
+    usb: "USB",
+    vpn: "VPN"
   };
   var SPLIT_DELIMITERS = /* @__PURE__ */ new Set(["-", ":", "/"]);
   function isSplitDelimiter(c) {
@@ -247,6 +267,27 @@
     }
     return void 0;
   }
+  function isPredominantlyUpper(input) {
+    let upper = 0;
+    let lower = 0;
+    for (let i = 0; i < input.length; i += 1) {
+      const c = input[i];
+      if (c >= "A" && c <= "Z") upper += 1;
+      else if (c >= "a" && c <= "z") lower += 1;
+    }
+    const total = upper + lower;
+    return total >= 2 && upper / total >= 0.9;
+  }
+  function isAllCapsWord(word) {
+    let letters = 0;
+    for (let i = 0; i < word.length; i += 1) {
+      const c = word[i];
+      if (c >= "a" && c <= "z") return false;
+      if (c >= "A" && c <= "Z") letters += 1;
+      else if (c >= "0" && c <= "9") return false;
+    }
+    return letters >= 2;
+  }
   function transformWord(word, ctx) {
     const protectedWord = lookupProtected(word, ctx.protectedMap);
     if (protectedWord !== void 0) return protectedWord;
@@ -254,11 +295,13 @@
       return ctx.forceCap ? capitalizeFirst(word) : word.toLowerCase();
     }
     if (ctx.forceCap) {
+      if (ctx.allCaps && isAllCapsWord(word)) return capitalizeFirstLowerRest(word);
       return ctx.forceLower ? capitalizeFirstLowerRest(word) : capitalizeFirst(word);
     }
     if (ctx.minor.has(word.toLowerCase())) {
       return word.toLowerCase();
     }
+    if (ctx.allCaps && isAllCapsWord(word)) return capitalizeFirstLowerRest(word);
     return ctx.forceLower ? capitalizeFirstLowerRest(word) : capitalizeFirst(word);
   }
   function toTitleCase(input, options = {}) {
@@ -270,6 +313,8 @@
     const capLast = options.capitalizeLastWord ?? true;
     const capAfterColon = options.capitalizeAfterColon ?? true;
     const forceLower = options.forceLowercase ?? false;
+    const allCapsOption = options.normalizeAllCaps ?? "auto";
+    const allCaps = allCapsOption === true || allCapsOption === "auto" && isPredominantlyUpper(input);
     const tokens = tokenize(input);
     const wordIndices = [];
     for (let k = 0; k < tokens.length; k += 1) {
@@ -295,7 +340,7 @@
       const isLast = k === lastIdx;
       const forceCap = isFirst && capFirst || isLast && capLast || pendingCap;
       out.push(
-        t.kind === "protected" ? t.value : transformWord(t.value, { minor, protectedMap, forceLower, forceCap })
+        t.kind === "protected" ? t.value : transformWord(t.value, { minor, protectedMap, forceLower, forceCap, allCaps })
       );
       pendingCap = false;
     }
@@ -714,10 +759,15 @@
     pickMasterHubTags: () => pickMasterHubTags,
     planHide: () => planHide,
     planShow: () => planShow,
+    previewByName: () => previewByName,
+    previewByPosition: () => previewByPosition,
+    previewByText: () => previewByText,
+    previewByType: () => previewByType,
     progressRatio: () => progressRatio,
     readHidden: () => readHidden,
     readReferenceObject: () => readReferenceObject,
     readSelection: () => readSelection,
+    readShapeTags: () => readShapeTags,
     resolveScanOptions: () => resolveScanOptions,
     scanPresentation: () => scanPresentation,
     selectSlide: () => selectSlide,
@@ -951,6 +1001,25 @@
     if (a.summary.name !== b.summary.name) return a.summary.name < b.summary.name ? -1 : 1;
     return a.summary.shapeId < b.summary.shapeId ? -1 : a.summary.shapeId > b.summary.shapeId ? 1 : 0;
   }
+  var POSITION_KEYS = /* @__PURE__ */ new Set([
+    "left",
+    "top",
+    "width",
+    "height",
+    "type",
+    "tolerance",
+    "sizeTolerance",
+    "anchor",
+    "compareSize",
+    "compareType",
+    "includeReferenceSlide",
+    "referenceSlideId"
+  ]);
+  var QUERY_KEYS = /* @__PURE__ */ new Set(["query", "match", "caseSensitive"]);
+  function unknownKeys(value, allowed, label) {
+    if (!value) return [];
+    return Object.keys(value).filter((key) => !allowed.has(key)).map((key) => `${label} \u542B\u672A\u77E5\u5B57\u6BB5\u300C${key}\u300D\uFF08\u8BF7\u68C0\u67E5\u62FC\u5199\uFF09`);
+  }
   function validateCriteria(criteria) {
     const problems = [];
     const scope = criteria.slideScope;
@@ -971,6 +1040,7 @@
           problems.push("\u7F3A\u5C11\u53C2\u8003\u5BF9\u8C61\u4F4D\u7F6E");
           break;
         }
+        problems.push(...unknownKeys(p, POSITION_KEYS, "position"));
         if (![p.left, p.top, p.width, p.height].every(Number.isFinite)) {
           problems.push("\u53C2\u8003\u5BF9\u8C61\u5750\u6807\u4E0D\u53EF\u7528");
         }
@@ -983,11 +1053,15 @@
       case "text":
         if (!criteria.text || normalizeSearchText(criteria.text.query).length === 0) {
           problems.push("\u8BF7\u8F93\u5165\u8981\u641C\u7D22\u7684\u6587\u672C");
+        } else {
+          problems.push(...unknownKeys(criteria.text, QUERY_KEYS, "text"));
         }
         break;
       case "name":
         if (!criteria.name || normalizeSearchText(criteria.name.query).length === 0) {
           problems.push("\u8BF7\u8F93\u5165\u5BF9\u8C61\u540D\u79F0");
+        } else {
+          problems.push(...unknownKeys(criteria.name, QUERY_KEYS, "name"));
         }
         break;
       case "type":
@@ -1231,37 +1305,48 @@
     }
     return out;
   }
+  function readShapeTags(shape) {
+    return pickMasterHubTags(readTagBag(shape));
+  }
+  function safeRead(read, fallback) {
+    try {
+      const value = read();
+      return value === void 0 || value === null ? fallback : value;
+    } catch {
+      return fallback;
+    }
+  }
+  function safeNumber(read) {
+    const value = safeRead(read, Number.NaN);
+    return Number.isFinite(value) ? value : Number.NaN;
+  }
   function summarizeShape(shape, slideIndex, slideId, capabilities) {
-    const fillType = (() => {
-      try {
-        return shape.fill?.type;
-      } catch {
-        return void 0;
-      }
-    })();
-    const type = String(shape.type ?? "Unsupported");
+    const fillType = safeRead(() => shape.fill?.type, void 0);
+    const type = String(safeRead(() => shape.type, "Unsupported"));
     const tags = readTagBag(shape);
     const summary = {
       slideIndex,
       slideId,
-      shapeId: String(shape.id),
-      name: String(shape.name ?? ""),
+      shapeId: String(safeRead(() => shape.id, "")),
+      name: String(safeRead(() => shape.name, "")),
       type,
       category: classifyShape(type, fillType),
-      left: Number(shape.left ?? 0),
-      top: Number(shape.top ?? 0),
-      width: Number(shape.width ?? 0),
-      height: Number(shape.height ?? 0),
+      // NaN (not 0) when unreadable: a fake coordinate must never look like a
+      // real match, and `planHide` already refuses non-finite positions.
+      left: safeNumber(() => Number(shape.left)),
+      top: safeNumber(() => Number(shape.top)),
+      width: safeNumber(() => Number(shape.width)),
+      height: safeNumber(() => Number(shape.height)),
       textKind: "none",
       fillType,
       tags
     };
     if (capabilities.zOrder) {
-      const z = Number(shape.zOrderPosition);
+      const z = safeNumber(() => Number(shape.zOrderPosition));
       if (Number.isFinite(z)) summary.zOrderPosition = z;
     }
     if (capabilities.groupLevel) {
-      const level = Number(shape.level);
+      const level = safeNumber(() => Number(shape.level));
       if (Number.isFinite(level)) summary.level = level;
     }
     const hidden = readHidden(tags);
@@ -1393,49 +1478,69 @@
   }
 
   // src/batch-object/selectionReader.ts
-  var SELECTION_LOAD_PATHS = "items/id,items/name,items/type,items/left,items/top,items/width,items/height,items/fill/type";
   async function readSelection(capabilities) {
     const caps = capabilities ?? detectRuntimeCapabilities();
+    const basePath = buildShapesLoadPath({ ...caps, tags: false }, false);
     let snapshot = null;
     await PowerPoint.run(async (context) => {
       const presentation = context.presentation;
       const selectedSlides = presentation.getSelectedSlides();
       selectedSlides.load("items/id");
       const selectedShapes = presentation.getSelectedShapes();
-      selectedShapes.load(SELECTION_LOAD_PATHS);
+      selectedShapes.load(basePath);
       const allSlides = presentation.slides;
       allSlides.load("items/id");
       await context.sync();
       const active = selectedSlides.items?.[0];
       if (!active) return;
-      const slideIds = allSlides.items.map((slide) => String(slide.id));
+      const slideIds = (allSlides.items ?? []).map((slide) => String(slide.id));
       const index = slideIds.indexOf(String(active.id));
-      const objects = [];
-      for (const shape of selectedShapes.items ?? []) {
-        const summary = summarizeShape(shape, index >= 0 ? index + 1 : 0, String(active.id), caps);
-        if (canHaveTextFrame(summary.type)) {
-          try {
-            const frame = shape.textFrame;
-            frame.load("hasText");
-            frame.textRange.load("text");
-            if (caps.tags) {
-              try {
-                shape.tags.load("items/key,items/value");
-              } catch {
-              }
-            }
-            await context.sync();
+      const slideIndex = index >= 0 ? index + 1 : 0;
+      const shapes = selectedShapes.items ?? [];
+      const objects = shapes.map(
+        (shape) => summarizeShape(shape, slideIndex, String(active.id), caps)
+      );
+      if (caps.tags && shapes.length > 0) {
+        try {
+          for (const shape of shapes) shape.tags.load("items/key,items/value");
+          await context.sync();
+          for (let i = 0; i < objects.length; i += 1) {
+            const tags = readShapeTags(shapes[i]);
+            objects[i].tags = tags;
+            const hidden = readHidden(tags);
+            if (hidden) objects[i].hidden = hidden;
+            else delete objects[i].hidden;
+          }
+        } catch {
+        }
+      } else {
+        for (const object of objects) object.tags = pickMasterHubTags(object.tags);
+      }
+      const textTargets = [];
+      for (let i = 0; i < objects.length; i += 1) {
+        if (!canHaveTextFrame(objects[i].type)) continue;
+        try {
+          const frame = shapes[i].textFrame;
+          frame.load("hasText");
+          frame.textRange.load("text");
+          textTargets.push({ summary: objects[i], frame });
+        } catch {
+        }
+      }
+      if (textTargets.length > 0) {
+        try {
+          await context.sync();
+          for (const { summary, frame } of textTargets) {
             summary.textKind = "frame";
             summary.text = frame.hasText ? String(frame.textRange.text ?? "") : "";
-          } catch {
-            summary.textKind = "none";
           }
+        } catch {
+          for (const { summary } of textTargets) summary.textKind = "none";
         }
-        objects.push(summary);
       }
       snapshot = {
         currentSlideId: String(active.id),
-        currentSlideIndex: index >= 0 ? index + 1 : 0,
+        currentSlideIndex: slideIndex,
         objects
       };
     });
@@ -1465,6 +1570,13 @@
       message
     };
   }
+  function assertObjectList(objects, action) {
+    if (!Array.isArray(objects)) {
+      throw new Error(
+        `${action} \u9700\u8981\u4E00\u4E2A\u5BF9\u8C61\u6458\u8981\u6570\u7EC4\uFF0C\u4F8B\u5982 hits.map((h) => h.summary)\uFF1B\u8BF7\u5148\u5B8C\u6210\u626B\u63CF\u4E0E\u9884\u89C8`
+      );
+    }
+  }
   async function runInBatches(items, batchSize, runBatch, onProgress) {
     const total = items.length;
     for (let start = 0; start < total; start += batchSize) {
@@ -1481,6 +1593,7 @@
     return { shape: shapes.getItem(summary.shapeId), nullable: false };
   }
   async function deleteObjects(objects, options = {}) {
+    assertObjectList(objects, "deleteObjects");
     const report = { deleted: 0, skipped: 0, failures: [] };
     if (objects.length === 0) return report;
     const size = batchSizeOf(options);
@@ -1525,6 +1638,7 @@
     return report;
   }
   async function hideObjects(objects, capabilities, options = {}) {
+    assertObjectList(objects, "hideObjects");
     const report = { hidden: 0, restored: 0, skipped: 0, failures: [] };
     if (objects.length === 0) return report;
     if (!capabilities.tags) {
@@ -1619,6 +1733,7 @@
     return report;
   }
   async function showObjects(objects, options = {}) {
+    assertObjectList(objects, "showObjects");
     const report = { hidden: 0, restored: 0, skipped: 0, failures: [] };
     if (objects.length === 0) return report;
     const plans = [];
@@ -1712,10 +1827,67 @@
     const counts = countBySlide(hits);
     return { ...scan, hits, slides: counts.slides, shapes: counts.shapes, all: scan.objects };
   }
+  async function previewByPosition(options = {}) {
+    const ref = await readReferenceObject();
+    if (!ref) throw new Error("\u8BF7\u5148\u5728\u5E7B\u706F\u7247\u4E2D\u9009\u4E2D\u4E00\u4E2A\u5BF9\u8C61\uFF0C\u518D\u6267\u884C\u4F4D\u7F6E\u9884\u89C8");
+    const criteria = {
+      mode: "position",
+      position: {
+        left: ref.reference.left,
+        top: ref.reference.top,
+        width: ref.reference.width,
+        height: ref.reference.height,
+        type: ref.reference.type,
+        tolerance: 1.5,
+        sizeTolerance: 3,
+        anchor: "center",
+        compareSize: false,
+        compareType: true,
+        includeReferenceSlide: false,
+        referenceSlideId: ref.snapshot.currentSlideId,
+        ...options
+      },
+      slideScope: { kind: "all" }
+    };
+    const result = await findMatches(criteria);
+    return { ...result, reference: ref.reference };
+  }
+  async function previewByText(query, options = {}) {
+    return findMatches({
+      mode: "text",
+      text: {
+        query,
+        match: options.match ?? "contains",
+        caseSensitive: options.caseSensitive ?? false
+      },
+      slideScope: options.slideScope ?? { kind: "all" },
+      includeHidden: options.includeHidden
+    });
+  }
+  async function previewByName(query, options = {}) {
+    return findMatches({
+      mode: "name",
+      name: {
+        query,
+        match: options.match ?? "contains",
+        caseSensitive: options.caseSensitive ?? false
+      },
+      slideScope: options.slideScope ?? { kind: "all" },
+      includeHidden: options.includeHidden
+    });
+  }
+  async function previewByType(types, options = {}) {
+    return findMatches({
+      mode: "type",
+      types,
+      slideScope: options.slideScope ?? { kind: "all" },
+      includeHidden: options.includeHidden
+    });
+  }
 
   // src/taskpane.ts
   var $ = (id) => document.getElementById(id);
-  window.MasterHub = batch_object_exports;
+  window.MasterHub = { ...batch_object_exports, __version: "1.1.1" };
   async function getSelectedText() {
     let text = null;
     await PowerPoint.run(async (context) => {
