@@ -4,7 +4,7 @@
   <meta charset="utf-8" />
   <meta http-equiv="X-UA-Compatible" content="IE=edge" />
   <title>Space Scaning Master</title>
-  <link rel="stylesheet" href="taskpane.css?v=mx4gdgkt" />
+  <link rel="stylesheet" href="taskpane.css?v=mx4gp0c2" />
   <script src="https://appsforoffice.microsoft.com/lib/1/hosted/office.js"></script>
 </head>
 <body>
@@ -52,6 +52,46 @@
     <ul id="issues" class="issues"></ul>
   </section>
 
-  <script src="taskpane.js?v=mx4gdgkt"></script>
+  <section class="tool-section">
+    <div class="section-heading">
+  <span class="section-icon" aria-hidden="true">
+    <svg viewBox="0 0 24 24" fill="none">
+      <rect x="4" y="5" width="9" height="7" rx="1.2" />
+      <rect x="11" y="12" width="9" height="7" rx="1.2" />
+    </svg>
+  </span>
+  <h2>批量对象管理</h2>
+</div>
+
+    <div class="row">
+      <button id="btn-ref" class="ghost">读取当前对象</button>
+      <span id="ref-info">未读取</span>
+    </div>
+
+    <div class="field">
+      <div class="field-head">
+        <span>位置容差</span>
+        <b><span id="tol-value">1.5</span> pt</b>
+      </div>
+      <input id="tol-range" type="range" min="0.5" max="20" step="0.5" value="1.5" />
+    </div>
+
+    <div class="row checks">
+      <label><input id="chk-type" type="checkbox" checked /> 类型相同</label>
+      <label><input id="chk-text" type="checkbox" checked /> 内容相同</label>
+      <label><input id="chk-size" type="checkbox" /> 尺寸相同</label>
+    </div>
+
+    <div class="row">
+      <button id="btn-preview" disabled>预览同款</button>
+      <button id="btn-hide" class="ghost" disabled>隐藏</button>
+      <button id="btn-show" class="ghost">恢复隐藏</button>
+    </div>
+
+    <p id="batch-summary" class="status"></p>
+    <ul id="batch-list" class="issues"></ul>
+  </section>
+
+  <script src="taskpane.js?v=mx4gp0c2"></script>
 </body>
 </html>

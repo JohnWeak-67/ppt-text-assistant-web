@@ -1949,7 +1949,7 @@
 
   // src/taskpane.ts
   var $ = (id) => document.getElementById(id);
-  window.MasterHub = { ...batch_object_exports, __version: "1.1.1" };
+  window.MasterHub = { ...batch_object_exports, __version: "1.2.0" };
   async function getSelectedText() {
     let text = null;
     await PowerPoint.run(async (context) => {
@@ -2050,5 +2050,108 @@
       }
     });
     $("btn-clear").addEventListener("click", () => renderIssues([]));
+    let batchPreview = null;
+    const batchCaps = detectRuntimeCapabilities();
+    const tolInput = $("tol-range");
+    const tolLabel = $("tol-value");
+    const btnPreview = $("btn-preview");
+    const btnHide = $("btn-hide");
+    const batchSummary = $("batch-summary");
+    const batchList = $("batch-list");
+    const tolerance = () => {
+      const value = Number(tolInput.value);
+      return Number.isFinite(value) ? value : 1.5;
+    };
+    const checked = (id) => $(id).checked;
+    const clearBatch = () => {
+      batchPreview = null;
+      batchList.innerHTML = "";
+      btnHide.disabled = true;
+    };
+    const renderBatch = () => {
+      batchList.innerHTML = "";
+      if (!batchPreview) return;
+      if (batchPreview.hits.length === 0) {
+        batchSummary.textContent = "\u6CA1\u6709\u627E\u5230\u540C\u6B3E\u5BF9\u8C61\uFF1A\u53EF\u8C03\u5927\u5BB9\u5DEE\uFF0C\u6216\u53D6\u6D88\u300C\u5185\u5BB9\u76F8\u540C / \u7C7B\u578B\u76F8\u540C\u300D";
+        return;
+      }
+      batchSummary.textContent = `\u547D\u4E2D ${batchPreview.hits.length} \u4E2A \xB7 ${batchPreview.slides} \u9875\uFF08\u70B9\u51FB\u6761\u76EE\u8DF3\u8F6C\uFF09`;
+      for (const hit of batchPreview.hits.slice(0, 300)) {
+        const li = document.createElement("li");
+        li.className = "issue hint";
+        li.textContent = `\u7B2C${hit.summary.slideIndex}\u9875 \xB7 ${hit.summary.name} \xB7 ${hit.reason}`;
+        li.addEventListener("click", () => {
+          void locateHit(hit);
+        });
+        batchList.appendChild(li);
+      }
+    };
+    tolInput.addEventListener("input", () => {
+      tolLabel.textContent = tolerance().toFixed(1);
+    });
+    $("btn-ref").addEventListener("click", async () => {
+      const info = $("ref-info");
+      info.textContent = "\u8BFB\u53D6\u4E2D\u2026";
+      try {
+        const ref = await readReferenceObject();
+        if (!ref) {
+          info.textContent = "\u672A\u9009\u4E2D\u5BF9\u8C61";
+          btnPreview.disabled = true;
+          clearBatch();
+          return;
+        }
+        info.textContent = `${ref.reference.name}\uFF08${ref.reference.category}\uFF09`;
+        btnPreview.disabled = false;
+      } catch (e) {
+        info.textContent = "\u8BFB\u53D6\u5931\u8D25\uFF1A" + String(e);
+      }
+    });
+    btnPreview.addEventListener("click", async () => {
+      batchSummary.textContent = "\u626B\u63CF\u4E2D\u2026";
+      try {
+        batchPreview = await previewRepeatedObjects({
+          tolerance: tolerance(),
+          compareType: checked("chk-type"),
+          compareText: checked("chk-text"),
+          compareSize: checked("chk-size")
+        });
+        renderBatch();
+        btnHide.disabled = batchPreview.hits.length === 0;
+      } catch (e) {
+        clearBatch();
+        batchSummary.textContent = "\u9884\u89C8\u5931\u8D25\uFF1A" + String(e);
+      }
+    });
+    btnHide.addEventListener("click", async () => {
+      if (!batchPreview) return;
+      if (!batchCaps.tags) {
+        batchSummary.textContent = "\u5F53\u524D PowerPoint \u7248\u672C\u4E0D\u652F\u6301\u6807\u7B7E API\uFF08\u9700\u8981 PowerPointApi 1.3\uFF09\uFF0C\u65E0\u6CD5\u4F7F\u7528\u6807\u8BB0\u9690\u85CF";
+        return;
+      }
+      batchSummary.textContent = "\u9690\u85CF\u4E2D\u2026";
+      try {
+        const report = await hideObjects(batchPreview, batchCaps);
+        const firstFailure = report.failures[0]?.message;
+        batchSummary.textContent = `\u5DF2\u9690\u85CF ${report.hidden} \u4E2A` + (report.skipped ? `\uFF0C\u8DF3\u8FC7 ${report.skipped}` : "") + (report.failures.length ? `\uFF0C\u5931\u8D25 ${report.failures.length}${firstFailure ? `\uFF08${firstFailure}\uFF09` : ""}` : "");
+        clearBatch();
+      } catch (e) {
+        batchSummary.textContent = "\u9690\u85CF\u5931\u8D25\uFF1A" + String(e);
+      }
+    });
+    $("btn-show").addEventListener("click", async () => {
+      batchSummary.textContent = "\u67E5\u627E\u5DF2\u9690\u85CF\u5BF9\u8C61\u2026";
+      try {
+        const scan = await scanPresentation({ pageSize: 25, needText: false, needTags: true });
+        const hidden = filterHidden(scan.objects);
+        if (hidden.length === 0) {
+          batchSummary.textContent = "\u6CA1\u6709\u7531 Master Hub \u9690\u85CF\u7684\u5BF9\u8C61";
+          return;
+        }
+        const report = await showObjects(hidden);
+        batchSummary.textContent = `\u5DF2\u6062\u590D ${report.restored} \u4E2A` + (report.failures.length ? `\uFF0C\u5931\u8D25 ${report.failures.length}` : "");
+      } catch (e) {
+        batchSummary.textContent = "\u6062\u590D\u5931\u8D25\uFF1A" + String(e);
+      }
+    });
   });
 })();

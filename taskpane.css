@@ -207,6 +207,60 @@ button.ghost:hover:not(:disabled) {
   flex: 1;
 }
 
+/* Batch object manager */
+.field {
+  margin: 10px 0 6px;
+}
+
+.field-head {
+  display: flex;
+  justify-content: space-between;
+  font-size: 12px;
+  color: var(--muted);
+  margin-bottom: 6px;
+}
+
+.field-head b {
+  color: var(--fg);
+  font-weight: 600;
+}
+
+#tol-range {
+  width: 100%;
+  accent-color: var(--accent);
+}
+
+.checks {
+  flex-wrap: wrap;
+  gap: 10px;
+  margin: 2px 0 6px;
+}
+
+.checks label {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.checks input {
+  accent-color: var(--accent);
+}
+
+#ref-info {
+  font-size: 12px;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+#batch-list {
+  max-height: 220px;
+}
+
 /* Scan result */
 #scan-summary {
   margin-top: 10px;
