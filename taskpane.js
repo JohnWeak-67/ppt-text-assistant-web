@@ -747,6 +747,7 @@
     inSlideScope: () => inSlideScope,
     isHideSupported: () => isHideSupported,
     labelForCategory: () => labelForCategory,
+    locateHit: () => locateHit,
     makeProgress: () => makeProgress,
     matchNameReason: () => matchNameReason,
     matchObjects: () => matchObjects,
@@ -763,6 +764,8 @@
     previewByPosition: () => previewByPosition,
     previewByText: () => previewByText,
     previewByType: () => previewByType,
+    previewRepeatedObjects: () => previewRepeatedObjects,
+    previewSelection: () => previewSelection,
     progressRatio: () => progressRatio,
     readHidden: () => readHidden,
     readReferenceObject: () => readReferenceObject,
@@ -941,9 +944,18 @@
       if (Math.abs(summary.width - criteria.width) > sizeTolerance + EPS) return null;
       if (Math.abs(summary.height - criteria.height) > sizeTolerance + EPS) return null;
     }
+    let textNote = "";
+    if (criteria.compareText) {
+      const referenceText = normalizeSearchText(criteria.referenceText ?? "");
+      if (referenceText.length > 0) {
+        const candidateText = summary.textKind === "frame" ? normalizeSearchText(summary.text ?? "") : "";
+        if (candidateText !== referenceText) return null;
+        textNote = "\uFF0C\u6587\u672C\u76F8\u540C";
+      }
+    }
     const where = criteria.anchor === "center" ? "\u4E2D\u5FC3" : "\u5DE6\u4E0A\u89D2";
     const sizeNote = criteria.compareSize ? `\uFF0C\u5C3A\u5BF8 \xB1${pt(criteria.sizeTolerance)}pt` : "";
-    return `\u4F4D\u7F6E\u5339\u914D\uFF08${where} ${pt(b.x)}, ${pt(b.y)}\uFF0C\u5BB9\u5DEE \xB1${pt(tolerance)}pt${sizeNote}\uFF09`;
+    return `\u4F4D\u7F6E\u5339\u914D\uFF08${where} ${pt(b.x)}, ${pt(b.y)}\uFF0C\u5BB9\u5DEE \xB1${pt(tolerance)}pt${sizeNote}${textNote}\uFF09`;
   }
   function matchTextReason(summary, criteria) {
     const c = criteria.text;
@@ -1012,6 +1024,8 @@
     "anchor",
     "compareSize",
     "compareType",
+    "compareText",
+    "referenceText",
     "includeReferenceSlide",
     "referenceSlideId"
   ]);
@@ -1570,12 +1584,15 @@
       message
     };
   }
-  function assertObjectList(objects, action) {
-    if (!Array.isArray(objects)) {
-      throw new Error(
-        `${action} \u9700\u8981\u4E00\u4E2A\u5BF9\u8C61\u6458\u8981\u6570\u7EC4\uFF0C\u4F8B\u5982 hits.map((h) => h.summary)\uFF1B\u8BF7\u5148\u5B8C\u6210\u626B\u63CF\u4E0E\u9884\u89C8`
-      );
+  function toSummaries(input, action) {
+    if (Array.isArray(input)) return [...input];
+    const hits = input?.hits;
+    if (Array.isArray(hits)) {
+      return hits.map((hit) => hit.summary);
     }
+    throw new Error(
+      `${action} \u9700\u8981\u300C\u5BF9\u8C61\u6458\u8981\u6570\u7EC4\u300D\u6216\u300C\u9884\u89C8\u7ED3\u679C\u300D\uFF0C\u4F8B\u5982 ${action}(preview) \u6216 ${action}(preview.hits.map((h) => h.summary))`
+    );
   }
   async function runInBatches(items, batchSize, runBatch, onProgress) {
     const total = items.length;
@@ -1592,8 +1609,8 @@
     }
     return { shape: shapes.getItem(summary.shapeId), nullable: false };
   }
-  async function deleteObjects(objects, options = {}) {
-    assertObjectList(objects, "deleteObjects");
+  async function deleteObjects(input, options = {}) {
+    const objects = toSummaries(input, "deleteObjects");
     const report = { deleted: 0, skipped: 0, failures: [] };
     if (objects.length === 0) return report;
     const size = batchSizeOf(options);
@@ -1637,8 +1654,8 @@
     );
     return report;
   }
-  async function hideObjects(objects, capabilities, options = {}) {
-    assertObjectList(objects, "hideObjects");
+  async function hideObjects(input, capabilities, options = {}) {
+    const objects = toSummaries(input, "hideObjects");
     const report = { hidden: 0, restored: 0, skipped: 0, failures: [] };
     if (objects.length === 0) return report;
     if (!capabilities.tags) {
@@ -1732,8 +1749,8 @@
     );
     return report;
   }
-  async function showObjects(objects, options = {}) {
-    assertObjectList(objects, "showObjects");
+  async function showObjects(input, options = {}) {
+    const objects = toSummaries(input, "showObjects");
     const report = { hidden: 0, restored: 0, skipped: 0, failures: [] };
     if (objects.length === 0) return report;
     const plans = [];
@@ -1827,30 +1844,54 @@
     const counts = countBySlide(hits);
     return { ...scan, hits, slides: counts.slides, shapes: counts.shapes, all: scan.objects };
   }
-  async function previewByPosition(options = {}) {
-    const ref = await readReferenceObject();
-    if (!ref) throw new Error("\u8BF7\u5148\u5728\u5E7B\u706F\u7247\u4E2D\u9009\u4E2D\u4E00\u4E2A\u5BF9\u8C61\uFF0C\u518D\u6267\u884C\u4F4D\u7F6E\u9884\u89C8");
+  async function runPositionPreview(reference, referenceSlideId, options = {}) {
+    const referenceText = reference.textKind === "frame" ? reference.text ?? "" : "";
     const criteria = {
       mode: "position",
       position: {
-        left: ref.reference.left,
-        top: ref.reference.top,
-        width: ref.reference.width,
-        height: ref.reference.height,
-        type: ref.reference.type,
+        left: reference.left,
+        top: reference.top,
+        width: reference.width,
+        height: reference.height,
+        type: reference.type,
         tolerance: 1.5,
         sizeTolerance: 3,
         anchor: "center",
         compareSize: false,
         compareType: true,
+        compareText: false,
+        referenceText,
         includeReferenceSlide: false,
-        referenceSlideId: ref.snapshot.currentSlideId,
+        referenceSlideId,
         ...options
       },
       slideScope: { kind: "all" }
     };
-    const result = await findMatches(criteria);
-    return { ...result, reference: ref.reference };
+    const result = await findMatches(criteria, {
+      needText: criteria.position?.compareText === true
+    });
+    return { ...result, reference };
+  }
+  async function previewByPosition(options = {}) {
+    const ref = await readReferenceObject();
+    if (!ref) throw new Error("\u8BF7\u5148\u5728\u5E7B\u706F\u7247\u4E2D\u9009\u4E2D\u4E00\u4E2A\u5BF9\u8C61\uFF0C\u518D\u6267\u884C\u4F4D\u7F6E\u9884\u89C8");
+    return runPositionPreview(ref.reference, ref.snapshot.currentSlideId, options);
+  }
+  async function previewRepeatedObjects(options = {}) {
+    const ref = await readReferenceObject();
+    if (!ref) throw new Error("\u8BF7\u5148\u5728\u5E7B\u706F\u7247\u4E2D\u9009\u4E2D\u4E00\u4E2A\u5BF9\u8C61\uFF0C\u518D\u6267\u884C\u300C\u540C\u6B3E\u5BF9\u8C61\u300D\u9884\u89C8");
+    const referenceText = ref.reference.textKind === "frame" ? ref.reference.text ?? "" : "";
+    const hasText = normalizeSearchText(referenceText).length > 0;
+    return runPositionPreview(ref.reference, ref.snapshot.currentSlideId, {
+      tolerance: options.tolerance ?? 1.5,
+      sizeTolerance: options.sizeTolerance ?? 3,
+      anchor: options.anchor ?? "center",
+      compareType: options.compareType ?? true,
+      compareText: options.compareText ?? hasText,
+      compareSize: options.compareSize ?? !hasText,
+      includeReferenceSlide: options.includeReferenceSlide ?? false,
+      referenceText
+    });
   }
   async function previewByText(query, options = {}) {
     return findMatches({
@@ -1883,6 +1924,27 @@
       slideScope: options.slideScope ?? { kind: "all" },
       includeHidden: options.includeHidden
     });
+  }
+  async function previewSelection() {
+    const snapshot = await readSelection();
+    if (!snapshot) throw new Error("\u5F53\u524D\u6CA1\u6709\u6D3B\u52A8\u7684\u5E7B\u706F\u7247");
+    const hits = snapshot.objects.map((summary) => ({
+      summary,
+      reason: "\u5F53\u524D\u9009\u4E2D"
+    }));
+    const counts = countBySlide(hits);
+    return {
+      objects: snapshot.objects,
+      hits,
+      slides: counts.slides,
+      shapes: hits.length,
+      all: snapshot.objects,
+      syncs: 0,
+      degraded: false
+    };
+  }
+  async function locateHit(hit) {
+    await selectSlide(hit.summary.slideId);
   }
 
   // src/taskpane.ts
