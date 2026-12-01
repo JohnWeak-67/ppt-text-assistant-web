@@ -1402,10 +1402,12 @@
             pageShapes.push({ summary, shape });
           }
         }
-        if (opts.needText || opts.needTags && capabilities.tags) {
-          let tagsQueued = 0;
-          for (const item of pageShapes) {
-            if (opts.needText && canHaveTextFrame(item.summary.type)) {
+        const needTagLayer = opts.needTags && capabilities.tags;
+        if (opts.needText || needTagLayer) {
+          const queueText = () => {
+            if (!opts.needText) return;
+            for (const item of pageShapes) {
+              if (!canHaveTextFrame(item.summary.type)) continue;
               try {
                 const frame = item.shape.textFrame;
                 frame.load("hasText");
@@ -1415,28 +1417,44 @@
               } catch {
               }
             }
-            if (opts.needTags && capabilities.tags) {
+          };
+          const applyText = () => {
+            for (const item of pageShapes) {
+              if (!item.frame) continue;
+              item.summary.textKind = "frame";
+              item.summary.text = item.frame.hasText ? String(item.frame.textRange.text ?? "") : "";
+            }
+          };
+          const queueTags = () => {
+            if (!needTagLayer) return 0;
+            let queued = 0;
+            for (const item of pageShapes) {
               try {
                 item.shape.tags.load("items/key,items/value");
-                tagsQueued += 1;
+                queued += 1;
               } catch {
               }
             }
-          }
-          try {
-            await context.sync();
-            syncs += 1;
-            let tagsArrived = 0;
+            return queued;
+          };
+          const applyTags = () => {
+            let arrived = 0;
             for (const item of pageShapes) {
-              if (item.frame) {
-                item.summary.text = item.frame.hasText ? String(item.frame.textRange.text ?? "") : "";
-              }
-              if (Array.isArray(item.shape.tags?.items)) tagsArrived += 1;
+              if (Array.isArray(item.shape.tags?.items)) arrived += 1;
               item.summary.tags = pickMasterHubTags(readTagBag(item.shape));
               const hidden = readHidden(item.summary.tags);
               if (hidden) item.summary.hidden = hidden;
               else delete item.summary.hidden;
             }
+            return arrived;
+          };
+          queueText();
+          const tagsQueued = queueTags();
+          try {
+            await context.sync();
+            syncs += 1;
+            applyText();
+            const tagsArrived = applyTags();
             if (tagsQueued > 0 && tagsArrived === 0) {
               degraded = true;
               degradedReason = degradedReason ?? "\u6807\u7B7E\u6570\u636E\u672A\u8FD4\u56DE\uFF0C\u9690\u85CF\u72B6\u6001\u4E0D\u53EF\u7528";
@@ -1444,24 +1462,26 @@
           } catch (error) {
             degraded = true;
             degradedReason = error instanceof Error ? error.message : String(error);
-            try {
-              for (const item of pageShapes) {
-                if (item.frame) {
-                  item.frame.load("hasText");
-                  item.frame.textRange.load("text");
-                }
+            if (needTagLayer) {
+              try {
+                queueTags();
+                await context.sync();
+                syncs += 1;
+                applyTags();
+              } catch {
               }
-              await context.sync();
-              syncs += 1;
-              for (const item of pageShapes) {
-                if (item.frame) {
-                  item.summary.text = item.frame.hasText ? String(item.frame.textRange.text ?? "") : "";
+            }
+            if (opts.needText) {
+              try {
+                queueText();
+                await context.sync();
+                syncs += 1;
+                applyText();
+              } catch {
+                for (const item of pageShapes) {
+                  item.summary.textKind = "none";
+                  delete item.summary.text;
                 }
-              }
-            } catch {
-              for (const item of pageShapes) {
-                item.summary.textKind = "none";
-                delete item.summary.text;
               }
             }
           }
@@ -1693,9 +1713,25 @@
               return true;
             });
             if (alive.length === 0) return;
-            for (const ref of alive) ref.shape.load("left,top");
-            await context.sync();
             for (const ref of alive) {
+              ref.shape.load("left,top");
+              if (capabilities.tags) {
+                try {
+                  ref.shape.tags.load("items/key,items/value");
+                } catch {
+                }
+              }
+            }
+            await context.sync();
+            const fresh = alive.filter((ref) => {
+              if (capabilities.tags && readShapeTags(ref.shape)[TAG_HIDDEN] === HIDDEN_FLAG) {
+                report.skipped += 1;
+                return false;
+              }
+              return true;
+            });
+            if (fresh.length === 0) return;
+            for (const ref of fresh) {
               const left = Number(ref.shape.left);
               const top = Number(ref.shape.top);
               const mark = {
@@ -1710,7 +1746,7 @@
               ref.shape.top = mark.top;
             }
             await context.sync();
-            report.hidden += alive.length;
+            report.hidden += fresh.length;
           });
         } catch {
           for (const { summary, plan } of batch) {
@@ -1723,7 +1759,17 @@
                   return;
                 }
                 ref.shape.load("left,top");
+                if (capabilities.tags) {
+                  try {
+                    ref.shape.tags.load("items/key,items/value");
+                  } catch {
+                  }
+                }
                 await context.sync();
+                if (capabilities.tags && readShapeTags(ref.shape)[TAG_HIDDEN] === HIDDEN_FLAG) {
+                  report.skipped += 1;
+                  return;
+                }
                 const left = Number(ref.shape.left);
                 const top = Number(ref.shape.top);
                 const mark = {
@@ -1949,7 +1995,7 @@
 
   // src/taskpane.ts
   var $ = (id) => document.getElementById(id);
-  window.MasterHub = { ...batch_object_exports, __version: "1.2.0" };
+  window.MasterHub = { ...batch_object_exports, __version: "1.2.1" };
   async function getSelectedText() {
     let text = null;
     await PowerPoint.run(async (context) => {
@@ -2056,6 +2102,7 @@
     const tolLabel = $("tol-value");
     const btnPreview = $("btn-preview");
     const btnHide = $("btn-hide");
+    const btnDelete = $("btn-delete");
     const batchSummary = $("batch-summary");
     const batchList = $("batch-list");
     const tolerance = () => {
@@ -2067,6 +2114,7 @@
       batchPreview = null;
       batchList.innerHTML = "";
       btnHide.disabled = true;
+      btnDelete.disabled = true;
     };
     const renderBatch = () => {
       batchList.innerHTML = "";
@@ -2116,7 +2164,9 @@
           compareSize: checked("chk-size")
         });
         renderBatch();
-        btnHide.disabled = batchPreview.hits.length === 0;
+        const empty = batchPreview.hits.length === 0;
+        btnHide.disabled = empty;
+        btnDelete.disabled = empty;
       } catch (e) {
         clearBatch();
         batchSummary.textContent = "\u9884\u89C8\u5931\u8D25\uFF1A" + String(e);
@@ -2138,13 +2188,33 @@
         batchSummary.textContent = "\u9690\u85CF\u5931\u8D25\uFF1A" + String(e);
       }
     });
+    btnDelete.addEventListener("click", async () => {
+      if (!batchPreview) return;
+      const count = batchPreview.hits.length;
+      const ok = window.confirm(
+        `\u5C06\u5220\u9664 ${count} \u4E2A\u5BF9\u8C61\uFF0C\u5220\u9664\u540E\u65E0\u6CD5\u64A4\u9500\u3002
+\u5EFA\u8BAE\u5148\u53E6\u5B58\u4E00\u4EFD\u526F\u672C\u3002
+
+\u786E\u5B9A\u7EE7\u7EED\uFF1F`
+      );
+      if (!ok) return;
+      batchSummary.textContent = "\u5220\u9664\u4E2D\u2026";
+      try {
+        const report = await deleteObjects(batchPreview);
+        const firstFailure = report.failures[0]?.message;
+        batchSummary.textContent = `\u5DF2\u5220\u9664 ${report.deleted} \u4E2A` + (report.skipped ? `\uFF0C\u8DF3\u8FC7 ${report.skipped}` : "") + (report.failures.length ? `\uFF0C\u5931\u8D25 ${report.failures.length}${firstFailure ? `\uFF08${firstFailure}\uFF09` : ""}` : "");
+        clearBatch();
+      } catch (e) {
+        batchSummary.textContent = "\u5220\u9664\u5931\u8D25\uFF1A" + String(e);
+      }
+    });
     $("btn-show").addEventListener("click", async () => {
       batchSummary.textContent = "\u67E5\u627E\u5DF2\u9690\u85CF\u5BF9\u8C61\u2026";
       try {
         const scan = await scanPresentation({ pageSize: 25, needText: false, needTags: true });
         const hidden = filterHidden(scan.objects);
         if (hidden.length === 0) {
-          batchSummary.textContent = "\u6CA1\u6709\u7531 Master Hub \u9690\u85CF\u7684\u5BF9\u8C61";
+          batchSummary.textContent = "\u6CA1\u6709\u7531 Master Hub \u9690\u85CF\u7684\u5BF9\u8C61" + (scan.degraded ? `\uFF08\u626B\u63CF\u964D\u7EA7\uFF1A${scan.degradedReason ?? "\u672A\u77E5\u539F\u56E0"}\uFF09` : "");
           return;
         }
         const report = await showObjects(hidden);

@@ -261,6 +261,15 @@ button.ghost:hover:not(:disabled) {
   max-height: 220px;
 }
 
+button.ghost.danger {
+  color: #FF9BAE;
+  border-color: #6B3B45;
+}
+
+button.ghost.danger:hover:not(:disabled) {
+  background: #43272E;
+}
+
 /* Scan result */
 #scan-summary {
   margin-top: 10px;
