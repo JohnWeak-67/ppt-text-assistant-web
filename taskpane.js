@@ -777,6 +777,7 @@
     readReplicaSource: () => readReplicaSource,
     readSelection: () => readSelection,
     readShapeTags: () => readShapeTags,
+    replicaDiagnostics: () => replicaDiagnostics,
     replicaSupportReason: () => replicaSupportReason,
     replicateToSlides: () => replicateToSlides,
     resetReplicationHistory: () => resetReplicationHistory,
@@ -1341,8 +1342,14 @@
     });
   }
   async function readShapeSource(shape, context) {
-    const slide = shape.getParentSlide();
-    slide.load("id,index,width,height");
+    let slide;
+    try {
+      slide = shape.getParentSlide();
+    } catch {
+      slide = typeof context.presentation.getActiveSlideOrNullObject === "function" ? context.presentation.getActiveSlideOrNullObject() : context.presentation.slides.getItemAt(0);
+    }
+    if (!slide) throw new Error("\u65E0\u6CD5\u786E\u5B9A\u5BF9\u8C61\u6240\u5728\u7684\u5E7B\u706F\u7247");
+    slide.load("id,index");
     shape.load("left,top,width,height,rotation,name,type");
     try {
       shape.load("fill/type,fill/foregroundColor,fill/transparency");
@@ -1371,13 +1378,18 @@
     return "textBox";
   }
   function buildSource(shape, slide, shapeType, kind) {
-    const style = {
-      fillType: readString(shape.fill?.type),
-      fillColor: readString(shape.fill?.foregroundColor),
-      fillTransparency: readNumber(shape.fill?.transparency),
-      lineColor: readString(shape.lineFormat?.color),
-      lineWeight: readNumber(shape.lineFormat?.weight)
-    };
+    const style = {};
+    try {
+      style.fillType = readString(shape.fill?.type);
+      style.fillColor = readString(shape.fill?.foregroundColor);
+      style.fillTransparency = readNumber(shape.fill?.transparency);
+    } catch {
+    }
+    try {
+      style.lineColor = readString(shape.lineFormat?.color);
+      style.lineWeight = readNumber(shape.lineFormat?.weight);
+    } catch {
+    }
     try {
       const range = shape.textFrame?.textRange;
       if (range) {
@@ -1430,7 +1442,13 @@
     if (isImageExporter(shape)) {
       try {
         const px = Math.max(1, Math.round(source.width * 2));
-        const result = shape.getImageAsBase64({ width: px, height: Math.max(1, Math.round(source.height * 2)) });
+        const py = Math.max(1, Math.round(source.height * 2));
+        const pngFormat = globalThis.PowerPoint?.ShapeGetImageFormatType?.png;
+        const result = shape.getImageAsBase64({
+          width: px,
+          height: py,
+          ...pngFormat !== void 0 ? { format: pngFormat } : {}
+        });
         await context.sync();
         const value = String(result.value ?? "");
         if (value) {
@@ -1456,14 +1474,22 @@
     const exportWidth = 1600;
     const data = await PowerPoint.run(async (context) => {
       const slide = context.presentation.slides.getItem(source.summary.slideId);
-      slide.load("width,height");
-      await context.sync();
+      let slideWidth = 960;
+      let slideHeight = 540;
+      try {
+        const setup = context.presentation.pageSetup;
+        setup.load("slideWidth,slideHeight");
+        await context.sync();
+        slideWidth = Number(setup.slideWidth) || slideWidth;
+        slideHeight = Number(setup.slideHeight) || slideHeight;
+      } catch {
+      }
       const result = slide.getImageAsBase64({ width: exportWidth });
       await context.sync();
       return {
         value: String(result.value ?? ""),
-        slideWidth: Number(slide.width) || 960,
-        slideHeight: Number(slide.height) || 540
+        slideWidth,
+        slideHeight
       };
     });
     if (!data.value) throw new Error("\u5E7B\u706F\u7247\u5BFC\u51FA\u4E3A\u7A7A");
@@ -1506,6 +1532,70 @@
       source.supported = false;
       source.reason = `\u65E0\u6CD5\u8BFB\u53D6\u7EC4\u5408\u5185\u90E8\u5BF9\u8C61\uFF1A${error instanceof Error ? error.message : String(error)}`;
     }
+  }
+  async function replicaDiagnostics() {
+    const result = {};
+    const capture = async (key, fn) => {
+      try {
+        result[key] = await fn();
+      } catch (error) {
+        result[`${key}Error`] = error instanceof Error ? error.message : String(error);
+      }
+    };
+    await capture(
+      "selection",
+      async () => PowerPoint.run(async (context) => {
+        const selected = context.presentation.getSelectedShapes();
+        selected.load("items/id,items/name,items/type");
+        await context.sync();
+        return (selected.items ?? []).map((shape) => ({
+          id: String(shape.id),
+          name: String(shape.name ?? ""),
+          type: String(shape.type ?? "")
+        }));
+      })
+    );
+    await capture(
+      "slideCount",
+      async () => PowerPoint.run(async (context) => {
+        const slides = context.presentation.slides;
+        slides.load("items/id");
+        await context.sync();
+        return (slides.items ?? []).length;
+      })
+    );
+    await capture(
+      "shapeExport",
+      async () => PowerPoint.run(async (context) => {
+        const selected = context.presentation.getSelectedShapes();
+        selected.load("items/id");
+        await context.sync();
+        const shape = (selected.items ?? [])[0];
+        return shape ? typeof shape.getImageAsBase64 === "function" : "no selection";
+      })
+    );
+    await capture(
+      "slideExport",
+      async () => PowerPoint.run(async (context) => {
+        const slides = context.presentation.slides;
+        slides.load("items/id");
+        await context.sync();
+        const slide = (slides.items ?? [])[0];
+        return slide ? typeof slide.getImageAsBase64 === "function" : "no slide";
+      })
+    );
+    await capture("readSource", async () => {
+      const source = await readReplicaSource();
+      if (!source) return "nothing selected";
+      return {
+        kind: source.kind,
+        supported: source.supported,
+        reason: source.reason,
+        imageSource: source.imageSource,
+        children: source.children?.length ?? 0
+      };
+    });
+    return result;
   }
   async function listReplicaTargets(source, scope) {
     return PowerPoint.run(async (context) => {
@@ -2521,7 +2611,7 @@
 
   // src/taskpane.ts
   var $ = (id) => document.getElementById(id);
-  window.MasterHub = { ...batch_object_exports, __version: "1.8.0" };
+  window.MasterHub = { ...batch_object_exports, __version: "1.8.1" };
   async function getSelectedText() {
     let text = null;
     await PowerPoint.run(async (context) => {
@@ -2926,6 +3016,7 @@
         btnReplicaSelected.disabled = !source.supported;
         if (!source.supported) replicaSummary.textContent = "\u8BE5\u7C7B\u578B\u6682\u4E0D\u652F\u6301\u8DE8\u9875\u590D\u5236\uFF0C\u8BE6\u89C1\u4E0A\u65B9\u539F\u56E0";
       } catch (e) {
+        console.error("[replica] read failed", e);
         replicaSource = null;
         replicaInfo.textContent = "\u8BFB\u53D6\u5931\u8D25\uFF1A" + String(e);
         btnReplicaAll.disabled = true;
@@ -2942,6 +3033,7 @@
         replicaSummary.textContent = `\u5DF2\u590D\u5236\u5230 ${report.slides} \u9875\uFF08\u65B0\u5EFA ${report.created} \u4E2A\uFF09` + (report.skipped ? `\uFF0C\u8DF3\u8FC7 ${report.skipped}` : "") + (report.failures.length ? `\uFF0C\u5931\u8D25 ${report.failures.length}\uFF08\u7B2C ${report.failures.map((f) => f.slideIndex + 1).join("\u3001")} \u9875\uFF09` : "") + (report.notes.length ? `\uFF1B${report.notes.join("\uFF1B")}` : "");
         btnReplicaUndo.disabled = !hasReplicationHistory();
       } catch (e) {
+        console.error("[replica] replication failed", e);
         replicaSummary.textContent = "\u590D\u5236\u5931\u8D25\uFF1A" + String(e);
       }
     };
