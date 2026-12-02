@@ -1923,23 +1923,39 @@
     return report;
   }
   async function locateObject(summary) {
-    if (!summary.slideId) return false;
-    let precise = false;
+    if (!summary.slideId) return "slide";
+    let level = "slide";
     await PowerPoint.run(async (context) => {
       context.presentation.setSelectedSlides([summary.slideId]);
       const slide = context.presentation.slides.getItem(summary.slideId);
-      const targetId = summary.parentIds && summary.parentIds.length > 0 ? summary.parentIds[0] : summary.shapeId;
-      try {
-        if (typeof slide.setSelectedShapes === "function") {
-          slide.setSelectedShapes([targetId]);
-          precise = true;
-        }
-      } catch {
-        precise = false;
-      }
       await context.sync();
+      if (typeof slide.setSelectedShapes !== "function") return;
+      const isChild = (summary.parentIds?.length ?? 0) > 0;
+      const candidates = isChild ? [summary.shapeId, summary.parentIds[0]] : [summary.shapeId];
+      for (const id of candidates) {
+        try {
+          slide.setSelectedShapes([id]);
+          await context.sync();
+        } catch {
+          continue;
+        }
+        let ids = [];
+        try {
+          const selected = context.presentation.getSelectedShapes();
+          selected.load("items/id");
+          await context.sync();
+          ids = (selected.items ?? []).map((shape) => shape.id);
+        } catch {
+          ids = [];
+        }
+        if (ids.includes(id)) {
+          level = id === summary.shapeId ? "shape" : "group";
+          return;
+        }
+        level = "group";
+      }
     });
-    return precise;
+    return level;
   }
   async function selectSlide(slideId) {
     if (!slideId) return;
@@ -2105,7 +2121,7 @@
 
   // src/taskpane.ts
   var $ = (id) => document.getElementById(id);
-  window.MasterHub = { ...batch_object_exports, __version: "1.5.0" };
+  window.MasterHub = { ...batch_object_exports, __version: "1.6.0" };
   async function getSelectedText() {
     let text = null;
     await PowerPoint.run(async (context) => {
@@ -2258,8 +2274,8 @@
         li.textContent = `\u7B2C${hit.summary.slideIndex}\u9875 \xB7 ${hit.summary.name}${where} \xB7 ${hit.reason}`;
         li.addEventListener("click", async () => {
           try {
-            const precise = await locateHit(hit);
-            batchSummary.textContent = precise ? `\u5DF2\u5B9A\u4F4D\uFF1A\u7B2C${hit.summary.slideIndex}\u9875 \xB7 ${hit.summary.name}` : `\u5DF2\u8DF3\u5230\u7B2C${hit.summary.slideIndex}\u9875\uFF08\u5F53\u524D\u7248\u672C\u4E0D\u652F\u6301\u81EA\u52A8\u9009\u4E2D\u5BF9\u8C61\uFF0C\u8BF7\u624B\u52A8\u70B9\u9009\uFF09`;
+            const level = await locateHit(hit);
+            batchSummary.textContent = level === "shape" ? `\u5DF2\u9009\u4E2D\uFF1A\u7B2C${hit.summary.slideIndex}\u9875 \xB7 ${hit.summary.name}` : level === "group" ? `\u5DF2\u5B9A\u4F4D\uFF1A\u7B2C${hit.summary.slideIndex}\u9875 \xB7 ${hit.summary.name}\uFF08\u5728\u7EC4\u5408\u5185\uFF0C\u5DF2\u9009\u4E2D\u5916\u5C42\u7EC4\u5408\uFF09` : `\u5DF2\u8DF3\u5230\u7B2C${hit.summary.slideIndex}\u9875\uFF08\u5F53\u524D\u7248\u672C\u4E0D\u652F\u6301\u81EA\u52A8\u9009\u4E2D\uFF0C\u8BF7\u624B\u52A8\u70B9\u9009\uFF09`;
           } catch (e) {
             batchSummary.textContent = "\u5B9A\u4F4D\u5931\u8D25\uFF1A" + String(e);
           }
