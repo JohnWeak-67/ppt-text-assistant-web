@@ -2610,8 +2610,9 @@
   }
 
   // src/taskpane.ts
+  var appVersion = window.MasterHub?.__version ?? "unknown";
   var $ = (id) => document.getElementById(id);
-  window.MasterHub = { ...batch_object_exports, __version: "1.8.1" };
+  window.MasterHub = { ...batch_object_exports, __version: "1.8.2" };
   async function getSelectedText() {
     let text = null;
     await PowerPoint.run(async (context) => {
@@ -2685,6 +2686,12 @@
   Office.onReady(() => {
     const docUrl = Office.context && Office.context.document ? Office.context.document.url : "";
     $("doc-name").textContent = "\u5F53\u524D\uFF1A" + (docUrl ? docUrl.split("/").pop() : "\u672A\u547D\u540D");
+    $("build-version").textContent = `v${appVersion}`;
+    $("btn-hard-reload").addEventListener("click", () => {
+      const url = new URL(window.location.href);
+      url.searchParams.set("t", Date.now().toString(36));
+      window.location.replace(url.toString());
+    });
     void refreshSelectionStatus();
     $("btn-convert").addEventListener("click", async () => {
       const converted = await convertSelection();

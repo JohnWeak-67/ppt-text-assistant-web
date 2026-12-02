@@ -378,3 +378,19 @@ button:focus-visible {
   background: #55565C;
   border-radius: 5px;
 }
+
+.brand-meta {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.version-badge {
+  font-size: 10px;
+  color: #8FA3BF;
+  border: 1px solid #2C3A4F;
+  border-radius: 999px;
+  padding: 2px 7px;
+  white-space: nowrap;
+}
