@@ -764,6 +764,7 @@
     previewByPosition: () => previewByPosition,
     previewByText: () => previewByText,
     previewByType: () => previewByType,
+    previewGroupChildren: () => previewGroupChildren,
     previewRepeatedObjects: () => previewRepeatedObjects,
     previewSelection: () => previewSelection,
     progressRatio: () => progressRatio,
@@ -984,6 +985,9 @@
     for (const summary of objects) {
       if (!inSlideScope(summary, criteria.slideScope)) continue;
       if (summary.hidden && !includeHidden) continue;
+      if (criteria.mode === "position" && summary.parentIds && summary.parentIds.length > 0 && criteria.includeGroupChildren !== true) {
+        continue;
+      }
       let reason = null;
       switch (criteria.mode) {
         case "position":
@@ -1402,6 +1406,45 @@
             pageShapes.push({ summary, shape });
           }
         }
+        if (capabilities.groupLevel) {
+          let frontier = pageShapes.filter((item) => item.summary.type.toLowerCase() === "group");
+          let depth = 0;
+          while (frontier.length > 0 && depth < 3) {
+            depth += 1;
+            let queued = 0;
+            for (const item of frontier) {
+              try {
+                item.shape.group.shapes.load(loadPath);
+                queued += 1;
+              } catch {
+              }
+            }
+            if (queued === 0) break;
+            try {
+              await context.sync();
+              syncs += 1;
+            } catch {
+              break;
+            }
+            const next = [];
+            for (const item of frontier) {
+              let children = [];
+              try {
+                children = item.shape.group.shapes.items ?? [];
+              } catch {
+                children = [];
+              }
+              for (const child of children) {
+                const childSummary = summarizeShape(child, item.summary.slideIndex, item.summary.slideId, capabilities);
+                childSummary.parentIds = [...item.summary.parentIds ?? [], item.summary.shapeId];
+                const entry = { summary: childSummary, shape: child };
+                pageShapes.push(entry);
+                next.push(entry);
+              }
+            }
+            frontier = next.filter((entry) => entry.summary.type.toLowerCase() === "group");
+          }
+        }
         const needTagLayer = opts.needTags && capabilities.tags;
         if (opts.needText || needTagLayer) {
           const queueText = () => {
@@ -1623,11 +1666,14 @@
     }
   }
   function resolveShape(slides, summary) {
-    const shapes = slides.getItem(summary.slideId).shapes;
-    if (typeof shapes.getItemOrNullObject === "function") {
-      return { shape: shapes.getItemOrNullObject(summary.shapeId), nullable: true };
+    let collection = slides.getItem(summary.slideId).shapes;
+    for (const parentId of summary.parentIds ?? []) {
+      collection = collection.getItem(parentId).group.shapes;
     }
-    return { shape: shapes.getItem(summary.shapeId), nullable: false };
+    if (typeof collection.getItemOrNullObject === "function") {
+      return { shape: collection.getItemOrNullObject(summary.shapeId), nullable: true };
+    }
+    return { shape: collection.getItem(summary.shapeId), nullable: false };
   }
   async function deleteObjects(input, options = {}) {
     const objects = toSummaries(input, "deleteObjects");
@@ -1989,13 +2035,32 @@
       degraded: false
     };
   }
+  async function previewGroupChildren(capabilities) {
+    const caps = capabilities ?? detectRuntimeCapabilities();
+    if (!caps.groupLevel) {
+      throw new Error("\u5F53\u524D PowerPoint \u7248\u672C\u4E0D\u652F\u6301\u8BFB\u53D6\u7EC4\u5408\u5185\u90E8\u5BF9\u8C61\uFF08\u9700\u8981 PowerPointApi 1.8\uFF09");
+    }
+    const snapshot = await readSelection(caps);
+    if (!snapshot) throw new Error("\u5F53\u524D\u6CA1\u6709\u6D3B\u52A8\u7684\u5E7B\u706F\u7247");
+    const groupIds = new Set(
+      snapshot.objects.filter((object) => object.type.toLowerCase() === "group").map((object) => object.shapeId)
+    );
+    if (groupIds.size === 0) throw new Error("\u5F53\u524D\u9009\u4E2D\u7684\u4E0D\u662F\u7EC4\u5408\u5BF9\u8C61");
+    const scan = await scanPresentation({ pageSize: 25, needText: false, needTags: true, capabilities: caps });
+    const children = scan.objects.filter(
+      (object) => !object.hidden && object.parentIds !== void 0 && object.parentIds.some((parentId) => groupIds.has(parentId))
+    );
+    const hits = children.map((summary) => ({ summary, reason: "\u7EC4\u5408\u5185\u5BF9\u8C61" }));
+    const counts = countBySlide(hits);
+    return { ...scan, hits, slides: counts.slides, shapes: hits.length, all: scan.objects };
+  }
   async function locateHit(hit) {
     await selectSlide(hit.summary.slideId);
   }
 
   // src/taskpane.ts
   var $ = (id) => document.getElementById(id);
-  window.MasterHub = { ...batch_object_exports, __version: "1.2.1" };
+  window.MasterHub = { ...batch_object_exports, __version: "1.3.0" };
   async function getSelectedText() {
     let text = null;
     await PowerPoint.run(async (context) => {
@@ -2098,11 +2163,17 @@
     $("btn-clear").addEventListener("click", () => renderIssues([]));
     let batchPreview = null;
     const batchCaps = detectRuntimeCapabilities();
+    let deleteArmed = false;
+    let disarmTimer = null;
+    let hiddenCandidates = [];
+    let hiddenChecks = [];
     const tolInput = $("tol-range");
     const tolLabel = $("tol-value");
     const btnPreview = $("btn-preview");
     const btnHide = $("btn-hide");
     const btnDelete = $("btn-delete");
+    const btnExpand = $("btn-expand");
+    const btnShow = $("btn-show");
     const batchSummary = $("batch-summary");
     const batchList = $("batch-list");
     const tolerance = () => {
@@ -2110,29 +2181,68 @@
       return Number.isFinite(value) ? value : 1.5;
     };
     const checked = (id) => $(id).checked;
-    const clearBatch = () => {
+    const resetDelete = () => {
+      deleteArmed = false;
+      if (disarmTimer !== null) {
+        window.clearTimeout(disarmTimer);
+        disarmTimer = null;
+      }
+      btnDelete.textContent = "\u5220\u9664";
+      btnDelete.classList.remove("armed");
+    };
+    const clearPreview = () => {
       batchPreview = null;
       batchList.innerHTML = "";
       btnHide.disabled = true;
       btnDelete.disabled = true;
+      resetDelete();
     };
-    const renderBatch = () => {
+    const renderPreview = () => {
       batchList.innerHTML = "";
       if (!batchPreview) return;
       if (batchPreview.hits.length === 0) {
-        batchSummary.textContent = "\u6CA1\u6709\u627E\u5230\u540C\u6B3E\u5BF9\u8C61\uFF1A\u53EF\u8C03\u5927\u5BB9\u5DEE\uFF0C\u6216\u53D6\u6D88\u300C\u5185\u5BB9\u76F8\u540C / \u7C7B\u578B\u76F8\u540C\u300D";
+        batchSummary.textContent = "\u6CA1\u6709\u627E\u5230\u5BF9\u8C61\uFF1A\u53EF\u8C03\u5927\u5BB9\u5DEE\u3001\u53D6\u6D88\u300C\u5185\u5BB9\u76F8\u540C / \u7C7B\u578B\u76F8\u540C\u300D\uFF0C\u6216\u6539\u7528\u300C\u5C55\u5F00\u7EC4\u5408\u300D";
         return;
       }
       batchSummary.textContent = `\u547D\u4E2D ${batchPreview.hits.length} \u4E2A \xB7 ${batchPreview.slides} \u9875\uFF08\u70B9\u51FB\u6761\u76EE\u8DF3\u8F6C\uFF09`;
       for (const hit of batchPreview.hits.slice(0, 300)) {
         const li = document.createElement("li");
         li.className = "issue hint";
-        li.textContent = `\u7B2C${hit.summary.slideIndex}\u9875 \xB7 ${hit.summary.name} \xB7 ${hit.reason}`;
+        const where = hit.summary.parentIds && hit.summary.parentIds.length > 0 ? "\uFF08\u7EC4\u5408\u5185\uFF09" : "";
+        li.textContent = `\u7B2C${hit.summary.slideIndex}\u9875 \xB7 ${hit.summary.name}${where} \xB7 ${hit.reason}`;
         li.addEventListener("click", () => {
           void locateHit(hit);
         });
         batchList.appendChild(li);
       }
+    };
+    const resetRestore = () => {
+      hiddenCandidates = [];
+      hiddenChecks = [];
+      btnShow.textContent = "\u6062\u590D\u9690\u85CF";
+    };
+    const renderHidden = (objects) => {
+      hiddenCandidates = objects;
+      hiddenChecks = [];
+      batchList.innerHTML = "";
+      objects.slice(0, 300).forEach((object) => {
+        const li = document.createElement("li");
+        li.className = "issue hint";
+        const label = document.createElement("label");
+        label.className = "restore-row";
+        const box = document.createElement("input");
+        box.type = "checkbox";
+        box.checked = true;
+        hiddenChecks.push(box);
+        const text = document.createElement("span");
+        text.textContent = `\u7B2C${object.slideIndex}\u9875 \xB7 ${object.name}\uFF08${object.category}\uFF09`;
+        label.appendChild(box);
+        label.appendChild(text);
+        li.appendChild(label);
+        batchList.appendChild(li);
+      });
+      batchSummary.textContent = `\u5DF2\u9690\u85CF ${objects.length} \u4E2A\uFF1A\u52FE\u9009\u540E\u70B9\u300C\u6062\u590D\u9009\u4E2D\u300D`;
+      btnShow.textContent = `\u6062\u590D\u9009\u4E2D (${objects.length})`;
     };
     tolInput.addEventListener("input", () => {
       tolLabel.textContent = tolerance().toFixed(1);
@@ -2145,17 +2255,35 @@
         if (!ref) {
           info.textContent = "\u672A\u9009\u4E2D\u5BF9\u8C61";
           btnPreview.disabled = true;
-          clearBatch();
+          btnExpand.disabled = true;
+          clearPreview();
           return;
         }
-        info.textContent = `${ref.reference.name}\uFF08${ref.reference.category}\uFF09`;
+        const isGroup = ref.reference.type.toLowerCase() === "group";
+        info.textContent = `${ref.reference.name}\uFF08${ref.reference.category}${isGroup ? "\uFF0C\u53EF\u5C55\u5F00" : ""}\uFF09`;
         btnPreview.disabled = false;
+        btnExpand.disabled = !isGroup;
       } catch (e) {
         info.textContent = "\u8BFB\u53D6\u5931\u8D25\uFF1A" + String(e);
       }
     });
+    btnExpand.addEventListener("click", async () => {
+      batchSummary.textContent = "\u8BFB\u53D6\u7EC4\u5408\u5185\u5BF9\u8C61\u2026";
+      resetRestore();
+      try {
+        batchPreview = await previewGroupChildren();
+        renderPreview();
+        const empty = batchPreview.hits.length === 0;
+        btnHide.disabled = empty;
+        btnDelete.disabled = empty;
+      } catch (e) {
+        clearPreview();
+        batchSummary.textContent = "\u5C55\u5F00\u5931\u8D25\uFF1A" + String(e);
+      }
+    });
     btnPreview.addEventListener("click", async () => {
       batchSummary.textContent = "\u626B\u63CF\u4E2D\u2026";
+      resetRestore();
       try {
         batchPreview = await previewRepeatedObjects({
           tolerance: tolerance(),
@@ -2163,12 +2291,13 @@
           compareText: checked("chk-text"),
           compareSize: checked("chk-size")
         });
-        renderBatch();
+        renderPreview();
         const empty = batchPreview.hits.length === 0;
         btnHide.disabled = empty;
         btnDelete.disabled = empty;
+        resetDelete();
       } catch (e) {
-        clearBatch();
+        clearPreview();
         batchSummary.textContent = "\u9884\u89C8\u5931\u8D25\uFF1A" + String(e);
       }
     });
@@ -2183,42 +2312,64 @@
         const report = await hideObjects(batchPreview, batchCaps);
         const firstFailure = report.failures[0]?.message;
         batchSummary.textContent = `\u5DF2\u9690\u85CF ${report.hidden} \u4E2A` + (report.skipped ? `\uFF0C\u8DF3\u8FC7 ${report.skipped}` : "") + (report.failures.length ? `\uFF0C\u5931\u8D25 ${report.failures.length}${firstFailure ? `\uFF08${firstFailure}\uFF09` : ""}` : "");
-        clearBatch();
+        clearPreview();
+        resetRestore();
       } catch (e) {
         batchSummary.textContent = "\u9690\u85CF\u5931\u8D25\uFF1A" + String(e);
       }
     });
     btnDelete.addEventListener("click", async () => {
       if (!batchPreview) return;
-      const count = batchPreview.hits.length;
-      const ok = window.confirm(
-        `\u5C06\u5220\u9664 ${count} \u4E2A\u5BF9\u8C61\uFF0C\u5220\u9664\u540E\u65E0\u6CD5\u64A4\u9500\u3002
-\u5EFA\u8BAE\u5148\u53E6\u5B58\u4E00\u4EFD\u526F\u672C\u3002
-
-\u786E\u5B9A\u7EE7\u7EED\uFF1F`
-      );
-      if (!ok) return;
+      if (!deleteArmed) {
+        deleteArmed = true;
+        btnDelete.textContent = `\u786E\u8BA4\u5220\u9664 ${batchPreview.hits.length} \u4E2A`;
+        btnDelete.classList.add("armed");
+        disarmTimer = window.setTimeout(resetDelete, 6e3);
+        batchSummary.textContent = "\u518D\u70B9\u4E00\u6B21\u300C\u786E\u8BA4\u5220\u9664\u300D\u624D\u4F1A\u6267\u884C\uFF0C6 \u79D2\u540E\u81EA\u52A8\u53D6\u6D88";
+        return;
+      }
+      resetDelete();
       batchSummary.textContent = "\u5220\u9664\u4E2D\u2026";
       try {
         const report = await deleteObjects(batchPreview);
         const firstFailure = report.failures[0]?.message;
         batchSummary.textContent = `\u5DF2\u5220\u9664 ${report.deleted} \u4E2A` + (report.skipped ? `\uFF0C\u8DF3\u8FC7 ${report.skipped}` : "") + (report.failures.length ? `\uFF0C\u5931\u8D25 ${report.failures.length}${firstFailure ? `\uFF08${firstFailure}\uFF09` : ""}` : "");
-        clearBatch();
+        clearPreview();
+        resetRestore();
       } catch (e) {
         batchSummary.textContent = "\u5220\u9664\u5931\u8D25\uFF1A" + String(e);
       }
     });
-    $("btn-show").addEventListener("click", async () => {
-      batchSummary.textContent = "\u67E5\u627E\u5DF2\u9690\u85CF\u5BF9\u8C61\u2026";
-      try {
-        const scan = await scanPresentation({ pageSize: 25, needText: false, needTags: true });
-        const hidden = filterHidden(scan.objects);
-        if (hidden.length === 0) {
-          batchSummary.textContent = "\u6CA1\u6709\u7531 Master Hub \u9690\u85CF\u7684\u5BF9\u8C61" + (scan.degraded ? `\uFF08\u626B\u63CF\u964D\u7EA7\uFF1A${scan.degradedReason ?? "\u672A\u77E5\u539F\u56E0"}\uFF09` : "");
-          return;
+    btnShow.addEventListener("click", async () => {
+      if (hiddenCandidates.length === 0) {
+        batchSummary.textContent = "\u67E5\u627E\u5DF2\u9690\u85CF\u5BF9\u8C61\u2026";
+        try {
+          const scan = await scanPresentation({ pageSize: 25, needText: false, needTags: true });
+          const hidden = filterHidden(scan.objects);
+          if (hidden.length === 0) {
+            batchSummary.textContent = "\u6CA1\u6709\u7531 Master Hub \u9690\u85CF\u7684\u5BF9\u8C61" + (scan.degraded ? `\uFF08\u626B\u63CF\u964D\u7EA7\uFF1A${scan.degradedReason ?? "\u672A\u77E5\u539F\u56E0"}\uFF09` : "");
+            resetRestore();
+            return;
+          }
+          clearPreview();
+          renderHidden(hidden);
+        } catch (e) {
+          batchSummary.textContent = "\u67E5\u627E\u5931\u8D25\uFF1A" + String(e);
+          resetRestore();
         }
-        const report = await showObjects(hidden);
+        return;
+      }
+      const selected = hiddenCandidates.filter((_, index) => hiddenChecks[index]?.checked === true);
+      if (selected.length === 0) {
+        batchSummary.textContent = "\u8BF7\u5148\u52FE\u9009\u8981\u6062\u590D\u7684\u5BF9\u8C61";
+        return;
+      }
+      batchSummary.textContent = "\u6062\u590D\u4E2D\u2026";
+      try {
+        const report = await showObjects(selected);
         batchSummary.textContent = `\u5DF2\u6062\u590D ${report.restored} \u4E2A` + (report.failures.length ? `\uFF0C\u5931\u8D25 ${report.failures.length}` : "");
+        batchList.innerHTML = "";
+        resetRestore();
       } catch (e) {
         batchSummary.textContent = "\u6062\u590D\u5931\u8D25\uFF1A" + String(e);
       }

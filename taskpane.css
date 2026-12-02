@@ -270,6 +270,22 @@ button.ghost.danger:hover:not(:disabled) {
   background: #43272E;
 }
 
+button.ghost.danger.armed {
+  background: #7A1F2C;
+  color: #FFFFFF;
+  border-color: #B33A4C;
+}
+
+.restore-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.restore-row input {
+  accent-color: var(--accent);
+}
+
 /* Scan result */
 #scan-summary {
   margin-top: 10px;
