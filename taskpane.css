@@ -286,6 +286,44 @@ button.ghost.danger.armed {
   accent-color: var(--accent);
 }
 
+.batch-group {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.batch-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.batch-actions {
+  display: flex;
+  gap: 6px;
+}
+
+button.mini {
+  min-height: 26px;
+  padding: 3px 9px;
+  font-size: 11px;
+  margin: 0;
+  border-radius: 6px;
+}
+
+.batch-children {
+  list-style: none;
+  padding: 0 0 0 10px;
+  margin: 2px 0 8px;
+}
+
+.batch-children .issue {
+  margin-bottom: 5px;
+}
+
 /* Scan result */
 #scan-summary {
   margin-top: 10px;

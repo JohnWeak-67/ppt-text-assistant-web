@@ -718,6 +718,7 @@
     MHUB_TAG_KEYS: () => MHUB_TAG_KEYS,
     OFF_SLIDE_OFFSET: () => OFF_SLIDE_OFFSET,
     TAG_AT: () => TAG_AT,
+    TAG_BATCH: () => TAG_BATCH,
     TAG_HIDDEN: () => TAG_HIDDEN,
     TAG_LEFT: () => TAG_LEFT,
     TAG_PREFIX: () => TAG_PREFIX,
@@ -1105,7 +1106,8 @@
   var TAG_LEFT = "MHUB_LEFT";
   var TAG_TOP = "MHUB_TOP";
   var TAG_AT = "MHUB_AT";
-  var MHUB_TAG_KEYS = [TAG_HIDDEN, TAG_LEFT, TAG_TOP, TAG_AT];
+  var TAG_BATCH = "MHUB_BATCH";
+  var MHUB_TAG_KEYS = [TAG_HIDDEN, TAG_LEFT, TAG_TOP, TAG_AT, TAG_BATCH];
   var OFF_SLIDE_OFFSET = 2e4;
   var HIDDEN_FLAG = "1";
   function parseCoord(raw) {
@@ -1128,11 +1130,13 @@
     if (!tags) return void 0;
     const flag = tags[TAG_HIDDEN];
     if (flag !== HIDDEN_FLAG) return void 0;
+    const batch = tags[TAG_BATCH];
     return {
       kind: "offslide",
       left: parseCoord(tags[TAG_LEFT]),
       top: parseCoord(tags[TAG_TOP]),
-      at: tags[TAG_AT] ?? ""
+      at: tags[TAG_AT] ?? "",
+      ...batch ? { batch } : {}
     };
   }
   function buildHideTags(mark) {
@@ -1140,20 +1144,22 @@
       [TAG_HIDDEN]: HIDDEN_FLAG,
       [TAG_LEFT]: String(mark.left),
       [TAG_TOP]: String(mark.top),
-      [TAG_AT]: mark.at
+      [TAG_AT]: mark.at,
+      [TAG_BATCH]: mark.batch ?? ""
     };
   }
   function canHide(summary, capabilities) {
     return isHideSupported(capabilities) && !summary.hidden;
   }
-  function planHide(summary, capabilities, now = /* @__PURE__ */ new Date()) {
+  function planHide(summary, capabilities, now = /* @__PURE__ */ new Date(), batch = now.toISOString()) {
     if (!canHide(summary, capabilities)) return null;
     if (!Number.isFinite(summary.left) || !Number.isFinite(summary.top)) return null;
     const mark = {
       kind: "offslide",
       left: summary.left,
       top: summary.top,
-      at: now.toISOString()
+      at: now.toISOString(),
+      batch
     };
     const width = Number.isFinite(summary.width) ? Math.max(0, summary.width) : 0;
     const newLeft = -(OFF_SLIDE_OFFSET + width);
@@ -1165,6 +1171,7 @@
       left: newLeft,
       top: summary.top,
       tags: buildHideTags(mark),
+      batch,
       originalLeft: mark.left,
       originalTop: mark.top
     };
@@ -1184,7 +1191,7 @@
         name: summary.name,
         left: mark.left,
         top: mark.top,
-        removeKeys: [TAG_HIDDEN, TAG_LEFT, TAG_TOP, TAG_AT]
+        removeKeys: [TAG_HIDDEN, TAG_LEFT, TAG_TOP, TAG_AT, TAG_BATCH]
       }
     };
   }
@@ -1631,6 +1638,7 @@
 
   // src/batch-object/executor.ts
   var DEFAULT_BATCH_SIZE = 25;
+  var hideBatchSeq = 0;
   function batchSizeOf(options) {
     const size = options.batchSize;
     return Number.isFinite(size) && size >= 1 ? Math.floor(size) : DEFAULT_BATCH_SIZE;
@@ -1730,9 +1738,10 @@
       }
       return report;
     }
+    const batchId = options.batchId ?? `${Date.now().toString(36)}-${++hideBatchSeq}`;
     const plans = [];
     for (const summary of objects) {
-      const plan = planHide(summary, capabilities);
+      const plan = planHide(summary, capabilities, /* @__PURE__ */ new Date(), batchId);
       if (plan) plans.push({ summary, plan });
       else report.skipped += 1;
     }
@@ -1784,7 +1793,8 @@
                 kind: "offslide",
                 left: Number.isFinite(left) ? left : ref.plan.originalLeft,
                 top: Number.isFinite(top) ? top : ref.plan.originalTop,
-                at: ref.plan.tags[TAG_AT] ?? (/* @__PURE__ */ new Date()).toISOString()
+                at: ref.plan.tags[TAG_AT] ?? (/* @__PURE__ */ new Date()).toISOString(),
+                batch: batchId
               };
               const tags = buildHideTags(mark);
               for (const key of Object.keys(tags)) ref.shape.tags.add(key, tags[key]);
@@ -1822,7 +1832,8 @@
                   kind: "offslide",
                   left: Number.isFinite(left) ? left : plan.originalLeft,
                   top: Number.isFinite(top) ? top : plan.originalTop,
-                  at: plan.tags[TAG_AT] ?? (/* @__PURE__ */ new Date()).toISOString()
+                  at: plan.tags[TAG_AT] ?? (/* @__PURE__ */ new Date()).toISOString(),
+                  batch: batchId
                 };
                 const tags = buildHideTags(mark);
                 for (const key of Object.keys(tags)) ref.shape.tags.add(key, tags[key]);
@@ -1937,6 +1948,7 @@
     return { ...scan, hits, slides: counts.slides, shapes: counts.shapes, all: scan.objects };
   }
   async function runPositionPreview(reference, referenceSlideId, options = {}) {
+    const { includeGroupChildren, ...positionOptions } = options;
     const referenceText = reference.textKind === "frame" ? reference.text ?? "" : "";
     const criteria = {
       mode: "position",
@@ -1955,9 +1967,10 @@
         referenceText,
         includeReferenceSlide: false,
         referenceSlideId,
-        ...options
+        ...positionOptions
       },
-      slideScope: { kind: "all" }
+      slideScope: { kind: "all" },
+      includeGroupChildren
     };
     const result = await findMatches(criteria, {
       needText: criteria.position?.compareText === true
@@ -1982,6 +1995,7 @@
       compareText: options.compareText ?? hasText,
       compareSize: options.compareSize ?? !hasText,
       includeReferenceSlide: options.includeReferenceSlide ?? false,
+      includeGroupChildren: options.includeGroupChildren ?? true,
       referenceText
     });
   }
@@ -2041,14 +2055,25 @@
       throw new Error("\u5F53\u524D PowerPoint \u7248\u672C\u4E0D\u652F\u6301\u8BFB\u53D6\u7EC4\u5408\u5185\u90E8\u5BF9\u8C61\uFF08\u9700\u8981 PowerPointApi 1.8\uFF09");
     }
     const snapshot = await readSelection(caps);
-    if (!snapshot) throw new Error("\u5F53\u524D\u6CA1\u6709\u6D3B\u52A8\u7684\u5E7B\u706F\u7247");
-    const groupIds = new Set(
-      snapshot.objects.filter((object) => object.type.toLowerCase() === "group").map((object) => object.shapeId)
-    );
-    if (groupIds.size === 0) throw new Error("\u5F53\u524D\u9009\u4E2D\u7684\u4E0D\u662F\u7EC4\u5408\u5BF9\u8C61");
+    if (!snapshot || snapshot.objects.length === 0) {
+      throw new Error("\u8BF7\u5148\u9009\u4E2D\u4E00\u4E2A\u7EC4\u5408\uFF0C\u6216\u7EC4\u5408\u5185\u7684\u67D0\u4E2A\u5BF9\u8C61");
+    }
+    const target = snapshot.objects[0];
     const scan = await scanPresentation({ pageSize: 25, needText: false, needTags: true, capabilities: caps });
+    const found = scan.objects.find(
+      (object) => object.slideId === target.slideId && object.shapeId === target.shapeId
+    );
+    let groupId;
+    if (found) {
+      if (found.parentIds && found.parentIds.length > 0) {
+        groupId = found.parentIds[found.parentIds.length - 1];
+      } else if (found.type.toLowerCase() === "group") {
+        groupId = found.shapeId;
+      }
+    }
+    if (!groupId) throw new Error("\u9009\u4E2D\u7684\u5BF9\u8C61\u4E0D\u5728\u7EC4\u5408\u5185");
     const children = scan.objects.filter(
-      (object) => !object.hidden && object.parentIds !== void 0 && object.parentIds.some((parentId) => groupIds.has(parentId))
+      (object) => !object.hidden && object.parentIds !== void 0 && object.parentIds.includes(groupId)
     );
     const hits = children.map((summary) => ({ summary, reason: "\u7EC4\u5408\u5185\u5BF9\u8C61" }));
     const counts = countBySlide(hits);
@@ -2060,7 +2085,7 @@
 
   // src/taskpane.ts
   var $ = (id) => document.getElementById(id);
-  window.MasterHub = { ...batch_object_exports, __version: "1.3.0" };
+  window.MasterHub = { ...batch_object_exports, __version: "1.4.0" };
   async function getSelectedText() {
     let text = null;
     await PowerPoint.run(async (context) => {
@@ -2165,7 +2190,8 @@
     const batchCaps = detectRuntimeCapabilities();
     let deleteArmed = false;
     let disarmTimer = null;
-    let hiddenCandidates = [];
+    let hiddenGroups = [];
+    let hiddenItems = [];
     let hiddenChecks = [];
     const tolInput = $("tol-range");
     const tolLabel = $("tol-value");
@@ -2217,31 +2243,89 @@
       }
     };
     const resetRestore = () => {
-      hiddenCandidates = [];
+      hiddenGroups = [];
+      hiddenItems = [];
       hiddenChecks = [];
       btnShow.textContent = "\u6062\u590D\u9690\u85CF";
     };
+    const restoreObjects = async (objects) => {
+      if (objects.length === 0) return;
+      batchSummary.textContent = "\u6062\u590D\u4E2D\u2026";
+      try {
+        const report = await showObjects(objects);
+        batchSummary.textContent = `\u5DF2\u6062\u590D ${report.restored} \u4E2A` + (report.failures.length ? `\uFF0C\u5931\u8D25 ${report.failures.length}` : "");
+        batchList.innerHTML = "";
+        resetRestore();
+      } catch (e) {
+        batchSummary.textContent = "\u6062\u590D\u5931\u8D25\uFF1A" + String(e);
+      }
+    };
+    const batchLabel = (group, index) => {
+      const when = group.at ? new Date(group.at) : null;
+      const stamp = when && !Number.isNaN(when.getTime()) ? `${String(when.getMonth() + 1).padStart(2, "0")}-${String(when.getDate()).padStart(2, "0")} ${String(when.getHours()).padStart(2, "0")}:${String(when.getMinutes()).padStart(2, "0")}` : "\u65F6\u95F4\u672A\u77E5";
+      return `\u7B2C ${index + 1} \u6B21\u9690\u85CF \xB7 ${stamp} \xB7 ${group.objects.length} \u4E2A`;
+    };
     const renderHidden = (objects) => {
-      hiddenCandidates = objects;
+      const map = /* @__PURE__ */ new Map();
+      for (const object of objects) {
+        const batch = object.hidden?.batch || "unknown";
+        const existing = map.get(batch);
+        if (existing) existing.objects.push(object);
+        else map.set(batch, { batch, at: object.hidden?.at ?? "", objects: [object] });
+      }
+      hiddenGroups = [...map.values()].sort((a, b) => a.at < b.at ? -1 : a.at > b.at ? 1 : 0);
+      hiddenItems = hiddenGroups.flatMap((group) => group.objects);
       hiddenChecks = [];
       batchList.innerHTML = "";
-      objects.slice(0, 300).forEach((object) => {
-        const li = document.createElement("li");
-        li.className = "issue hint";
-        const label = document.createElement("label");
-        label.className = "restore-row";
-        const box = document.createElement("input");
-        box.type = "checkbox";
-        box.checked = true;
-        hiddenChecks.push(box);
-        const text = document.createElement("span");
-        text.textContent = `\u7B2C${object.slideIndex}\u9875 \xB7 ${object.name}\uFF08${object.category}\uFF09`;
-        label.appendChild(box);
-        label.appendChild(text);
-        li.appendChild(label);
-        batchList.appendChild(li);
+      hiddenGroups.forEach((group, index) => {
+        const header = document.createElement("li");
+        header.className = "issue hint batch-group";
+        const title = document.createElement("div");
+        title.className = "batch-title";
+        title.textContent = batchLabel(group, index);
+        const actions = document.createElement("div");
+        actions.className = "batch-actions";
+        const restoreBatch = document.createElement("button");
+        restoreBatch.className = "mini";
+        restoreBatch.textContent = "\u6062\u590D\u8FD9\u4E00\u6279";
+        restoreBatch.addEventListener("click", async (event) => {
+          event?.stopPropagation?.();
+          await restoreObjects([...group.objects]);
+        });
+        const toggle = document.createElement("button");
+        toggle.className = "mini ghost";
+        toggle.textContent = "\u5C55\u5F00";
+        const childList = document.createElement("ul");
+        childList.className = "batch-children";
+        childList.hidden = true;
+        for (const object of group.objects) {
+          const item = document.createElement("li");
+          item.className = "issue";
+          const label = document.createElement("label");
+          label.className = "restore-row";
+          const box = document.createElement("input");
+          box.type = "checkbox";
+          box.checked = true;
+          hiddenChecks.push(box);
+          const text = document.createElement("span");
+          text.textContent = `\u7B2C${object.slideIndex}\u9875 \xB7 ${object.name}\uFF08${object.category}\uFF09`;
+          label.appendChild(box);
+          label.appendChild(text);
+          item.appendChild(label);
+          childList.appendChild(item);
+        }
+        toggle.addEventListener("click", () => {
+          childList.hidden = !childList.hidden;
+          toggle.textContent = childList.hidden ? "\u5C55\u5F00" : "\u6536\u8D77";
+        });
+        actions.appendChild(restoreBatch);
+        actions.appendChild(toggle);
+        header.appendChild(title);
+        header.appendChild(actions);
+        batchList.appendChild(header);
+        batchList.appendChild(childList);
       });
-      batchSummary.textContent = `\u5DF2\u9690\u85CF ${objects.length} \u4E2A\uFF1A\u52FE\u9009\u540E\u70B9\u300C\u6062\u590D\u9009\u4E2D\u300D`;
+      batchSummary.textContent = `\u5171 ${objects.length} \u4E2A\u9690\u85CF\u5BF9\u8C61\uFF0C\u5206 ${hiddenGroups.length} \u6279\uFF1B\u53EF\u6574\u6279\u6062\u590D\u6216\u5C55\u5F00\u52FE\u9009`;
       btnShow.textContent = `\u6062\u590D\u9009\u4E2D (${objects.length})`;
     };
     tolInput.addEventListener("input", () => {
@@ -2260,9 +2344,10 @@
           return;
         }
         const isGroup = ref.reference.type.toLowerCase() === "group";
-        info.textContent = `${ref.reference.name}\uFF08${ref.reference.category}${isGroup ? "\uFF0C\u53EF\u5C55\u5F00" : ""}\uFF09`;
+        const where = isGroup ? "\uFF0C\u7EC4\u5408" : ref.reference.parentIds && ref.reference.parentIds.length > 0 ? "\uFF0C\u7EC4\u5408\u5185" : "";
+        info.textContent = `${ref.reference.name}\uFF08${ref.reference.category}${where}\uFF09`;
         btnPreview.disabled = false;
-        btnExpand.disabled = !isGroup;
+        btnExpand.disabled = !batchCaps.groupLevel;
       } catch (e) {
         info.textContent = "\u8BFB\u53D6\u5931\u8D25\uFF1A" + String(e);
       }
@@ -2341,7 +2426,7 @@
       }
     });
     btnShow.addEventListener("click", async () => {
-      if (hiddenCandidates.length === 0) {
+      if (hiddenGroups.length === 0) {
         batchSummary.textContent = "\u67E5\u627E\u5DF2\u9690\u85CF\u5BF9\u8C61\u2026";
         try {
           const scan = await scanPresentation({ pageSize: 25, needText: false, needTags: true });
@@ -2359,20 +2444,12 @@
         }
         return;
       }
-      const selected = hiddenCandidates.filter((_, index) => hiddenChecks[index]?.checked === true);
+      const selected = hiddenItems.filter((_, index) => hiddenChecks[index]?.checked === true);
       if (selected.length === 0) {
         batchSummary.textContent = "\u8BF7\u5148\u52FE\u9009\u8981\u6062\u590D\u7684\u5BF9\u8C61";
         return;
       }
-      batchSummary.textContent = "\u6062\u590D\u4E2D\u2026";
-      try {
-        const report = await showObjects(selected);
-        batchSummary.textContent = `\u5DF2\u6062\u590D ${report.restored} \u4E2A` + (report.failures.length ? `\uFF0C\u5931\u8D25 ${report.failures.length}` : "");
-        batchList.innerHTML = "";
-        resetRestore();
-      } catch (e) {
-        batchSummary.textContent = "\u6062\u590D\u5931\u8D25\uFF1A" + String(e);
-      }
+      await restoreObjects(selected);
     });
   });
 })();
