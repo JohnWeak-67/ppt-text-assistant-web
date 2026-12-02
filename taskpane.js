@@ -749,6 +749,7 @@
     isHideSupported: () => isHideSupported,
     labelForCategory: () => labelForCategory,
     locateHit: () => locateHit,
+    locateObject: () => locateObject,
     makeProgress: () => makeProgress,
     matchNameReason: () => matchNameReason,
     matchObjects: () => matchObjects,
@@ -1921,6 +1922,25 @@
     );
     return report;
   }
+  async function locateObject(summary) {
+    if (!summary.slideId) return false;
+    let precise = false;
+    await PowerPoint.run(async (context) => {
+      context.presentation.setSelectedSlides([summary.slideId]);
+      const slide = context.presentation.slides.getItem(summary.slideId);
+      const targetId = summary.parentIds && summary.parentIds.length > 0 ? summary.parentIds[0] : summary.shapeId;
+      try {
+        if (typeof slide.setSelectedShapes === "function") {
+          slide.setSelectedShapes([targetId]);
+          precise = true;
+        }
+      } catch {
+        precise = false;
+      }
+      await context.sync();
+    });
+    return precise;
+  }
   async function selectSlide(slideId) {
     if (!slideId) return;
     await PowerPoint.run(async (context) => {
@@ -2080,12 +2100,12 @@
     return { ...scan, hits, slides: counts.slides, shapes: hits.length, all: scan.objects };
   }
   async function locateHit(hit) {
-    await selectSlide(hit.summary.slideId);
+    return locateObject(hit.summary);
   }
 
   // src/taskpane.ts
   var $ = (id) => document.getElementById(id);
-  window.MasterHub = { ...batch_object_exports, __version: "1.4.0" };
+  window.MasterHub = { ...batch_object_exports, __version: "1.5.0" };
   async function getSelectedText() {
     let text = null;
     await PowerPoint.run(async (context) => {
@@ -2230,14 +2250,19 @@
         batchSummary.textContent = "\u6CA1\u6709\u627E\u5230\u5BF9\u8C61\uFF1A\u53EF\u8C03\u5927\u5BB9\u5DEE\u3001\u53D6\u6D88\u300C\u5185\u5BB9\u76F8\u540C / \u7C7B\u578B\u76F8\u540C\u300D\uFF0C\u6216\u6539\u7528\u300C\u5C55\u5F00\u7EC4\u5408\u300D";
         return;
       }
-      batchSummary.textContent = `\u547D\u4E2D ${batchPreview.hits.length} \u4E2A \xB7 ${batchPreview.slides} \u9875\uFF08\u70B9\u51FB\u6761\u76EE\u8DF3\u8F6C\uFF09`;
+      batchSummary.textContent = `\u547D\u4E2D ${batchPreview.hits.length} \u4E2A \xB7 ${batchPreview.slides} \u9875\uFF08\u70B9\u51FB\u6761\u76EE\u5B9A\u4F4D\uFF09`;
       for (const hit of batchPreview.hits.slice(0, 300)) {
         const li = document.createElement("li");
         li.className = "issue hint";
         const where = hit.summary.parentIds && hit.summary.parentIds.length > 0 ? "\uFF08\u7EC4\u5408\u5185\uFF09" : "";
         li.textContent = `\u7B2C${hit.summary.slideIndex}\u9875 \xB7 ${hit.summary.name}${where} \xB7 ${hit.reason}`;
-        li.addEventListener("click", () => {
-          void locateHit(hit);
+        li.addEventListener("click", async () => {
+          try {
+            const precise = await locateHit(hit);
+            batchSummary.textContent = precise ? `\u5DF2\u5B9A\u4F4D\uFF1A\u7B2C${hit.summary.slideIndex}\u9875 \xB7 ${hit.summary.name}` : `\u5DF2\u8DF3\u5230\u7B2C${hit.summary.slideIndex}\u9875\uFF08\u5F53\u524D\u7248\u672C\u4E0D\u652F\u6301\u81EA\u52A8\u9009\u4E2D\u5BF9\u8C61\uFF0C\u8BF7\u624B\u52A8\u70B9\u9009\uFF09`;
+          } catch (e) {
+            batchSummary.textContent = "\u5B9A\u4F4D\u5931\u8D25\uFF1A" + String(e);
+          }
         });
         batchList.appendChild(li);
       }
@@ -2248,14 +2273,23 @@
       hiddenChecks = [];
       btnShow.textContent = "\u6062\u590D\u9690\u85CF";
     };
+    const scanHidden = async () => {
+      const scan = await scanPresentation({ pageSize: 25, needText: false, needTags: true });
+      return filterHidden(scan.objects);
+    };
     const restoreObjects = async (objects) => {
       if (objects.length === 0) return;
       batchSummary.textContent = "\u6062\u590D\u4E2D\u2026";
       try {
         const report = await showObjects(objects);
-        batchSummary.textContent = `\u5DF2\u6062\u590D ${report.restored} \u4E2A` + (report.failures.length ? `\uFF0C\u5931\u8D25 ${report.failures.length}` : "");
-        batchList.innerHTML = "";
-        resetRestore();
+        const remaining = await scanHidden();
+        if (remaining.length === 0) {
+          batchSummary.textContent = `\u5DF2\u6062\u590D ${report.restored} \u4E2A\uFF0C\u5DF2\u5168\u90E8\u6062\u590D`;
+          batchList.innerHTML = "";
+          resetRestore();
+          return;
+        }
+        renderHidden(remaining, `\u5DF2\u6062\u590D ${report.restored} \u4E2A\uFF1B\u5269\u4F59 `);
       } catch (e) {
         batchSummary.textContent = "\u6062\u590D\u5931\u8D25\uFF1A" + String(e);
       }
@@ -2265,7 +2299,7 @@
       const stamp = when && !Number.isNaN(when.getTime()) ? `${String(when.getMonth() + 1).padStart(2, "0")}-${String(when.getDate()).padStart(2, "0")} ${String(when.getHours()).padStart(2, "0")}:${String(when.getMinutes()).padStart(2, "0")}` : "\u65F6\u95F4\u672A\u77E5";
       return `\u7B2C ${index + 1} \u6B21\u9690\u85CF \xB7 ${stamp} \xB7 ${group.objects.length} \u4E2A`;
     };
-    const renderHidden = (objects) => {
+    const renderHidden = (objects, prefix = "") => {
       const map = /* @__PURE__ */ new Map();
       for (const object of objects) {
         const batch = object.hidden?.batch || "unknown";
@@ -2325,7 +2359,7 @@
         batchList.appendChild(header);
         batchList.appendChild(childList);
       });
-      batchSummary.textContent = `\u5171 ${objects.length} \u4E2A\u9690\u85CF\u5BF9\u8C61\uFF0C\u5206 ${hiddenGroups.length} \u6279\uFF1B\u53EF\u6574\u6279\u6062\u590D\u6216\u5C55\u5F00\u52FE\u9009`;
+      batchSummary.textContent = `${prefix}\u5171 ${objects.length} \u4E2A\u9690\u85CF\u5BF9\u8C61\uFF0C\u5206 ${hiddenGroups.length} \u6279\uFF1B\u53EF\u6574\u6279\u6062\u590D\u6216\u5C55\u5F00\u52FE\u9009`;
       btnShow.textContent = `\u6062\u590D\u9009\u4E2D (${objects.length})`;
     };
     tolInput.addEventListener("input", () => {

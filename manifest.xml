@@ -1,4 +1,4 @@
-﻿<?xml version="1.0" encoding="UTF-8"?>
+<?xml version="1.0" encoding="UTF-8"?>
 <OfficeApp
   xmlns="http://schemas.microsoft.com/office/appforoffice/1.1"
   xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
@@ -9,8 +9,8 @@
   <ProviderName>DeepSeek Harness</ProviderName>
   <DefaultLocale>zh-CN</DefaultLocale>
 
-  <DisplayName DefaultValue="PPT 文本助手"/>
-  <Description DefaultValue="英文标题转换与异常空格扫描"/>
+  <DisplayName DefaultValue="Master Hub"/>
+  <Description DefaultValue="PowerPoint 效率工具箱：标题转换、异常空格扫描、批量对象管理"/>
 
   <IconUrl DefaultValue="https://johnweak-67.github.io/ppt-text-assistant-web/icons/icon-32.png"/>
   <HighResolutionIconUrl DefaultValue="https://johnweak-67.github.io/ppt-text-assistant-web/icons/icon-80.png"/>
