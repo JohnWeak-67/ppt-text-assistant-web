@@ -1439,32 +1439,37 @@
     };
   }
   async function attachImage(source, shape, context) {
+    const px = Math.max(1, Math.round(source.width * 2));
+    const py = Math.max(1, Math.round(source.height * 2));
+    const pngFormat = globalThis.PowerPoint?.ShapeGetImageFormatType?.png;
+    const attempts = [];
+    if (pngFormat !== void 0) attempts.push({ width: px, height: py, format: pngFormat });
+    attempts.push({ width: px, height: py }, {});
+    let lastShapeError;
     if (isImageExporter(shape)) {
-      try {
-        const px = Math.max(1, Math.round(source.width * 2));
-        const py = Math.max(1, Math.round(source.height * 2));
-        const pngFormat = globalThis.PowerPoint?.ShapeGetImageFormatType?.png;
-        const result = shape.getImageAsBase64({
-          width: px,
-          height: py,
-          ...pngFormat !== void 0 ? { format: pngFormat } : {}
-        });
-        await context.sync();
-        const value = String(result.value ?? "");
-        if (value) {
-          source.imageBase64 = toDataUrl(value);
-          source.imageSource = "shape";
-          return;
+      for (const options of attempts) {
+        try {
+          const result = shape.getImageAsBase64(options);
+          await context.sync();
+          const value = String(result.value ?? "");
+          if (value) {
+            source.imageBase64 = toDataUrl(value);
+            source.imageSource = "shape";
+            source.imageError = void 0;
+            return;
+          }
+        } catch (error) {
+          lastShapeError = error;
         }
-      } catch {
       }
     }
+    source.imageError = lastShapeError ? lastShapeError instanceof Error ? lastShapeError.message : String(lastShapeError) : void 0;
     try {
       source.imageBase64 = await captureSlideRegion(source);
       source.imageSource = "slide-crop";
     } catch (error) {
       source.supported = false;
-      source.reason = `\u65E0\u6CD5\u5BFC\u51FA\u56FE\u7247\uFF08\u9700\u8981 PowerPointApi 1.10 \u6216 1.8 \u7684\u5E7B\u706F\u7247\u5BFC\u51FA\uFF09\uFF1A${error instanceof Error ? error.message : String(error)}`;
+      source.reason = `\u65E0\u6CD5\u5BFC\u51FA\u56FE\u7247\uFF08\u9700\u8981 PowerPointApi 1.10 \u6216 1.8 \u7684\u5E7B\u706F\u7247\u5BFC\u51FA\uFF09\uFF1A${error instanceof Error ? error.message : String(error)}` + (source.imageError ? `\uFF1B\u5F62\u72B6\u5BFC\u51FA\u5931\u8D25\u539F\u56E0\uFF1A${source.imageError}` : "");
     }
   }
   async function captureSlideRegion(source) {
@@ -1542,6 +1547,18 @@
         result[`${key}Error`] = error instanceof Error ? error.message : String(error);
       }
     };
+    await capture("requirements", async () => {
+      const requirements = globalThis.Office?.context?.requirements;
+      if (!requirements || typeof requirements.isSetSupported !== "function") return "no requirements API";
+      const check = (version) => {
+        try {
+          return requirements.isSetSupported("PowerPointApi", version);
+        } catch {
+          return "error";
+        }
+      };
+      return { "1.8": check("1.8"), "1.9": check("1.9"), "1.10": check("1.10"), "1.11": check("1.11") };
+    });
     await capture(
       "selection",
       async () => PowerPoint.run(async (context) => {
@@ -1592,6 +1609,7 @@
         supported: source.supported,
         reason: source.reason,
         imageSource: source.imageSource,
+        imageError: source.imageError,
         children: source.children?.length ?? 0
       };
     });
@@ -2612,7 +2630,7 @@
   // src/taskpane.ts
   var appVersion = window.MasterHub?.__version ?? "unknown";
   var $ = (id) => document.getElementById(id);
-  window.MasterHub = { ...batch_object_exports, __version: "1.8.2" };
+  window.MasterHub = { ...batch_object_exports, __version: "1.8.3" };
   async function getSelectedText() {
     let text = null;
     await PowerPoint.run(async (context) => {
@@ -3018,7 +3036,8 @@
           return;
         }
         replicaSource = source;
-        replicaInfo.textContent = `${source.name}\uFF08${source.summary.type}\uFF09` + (source.supported ? "" : `\uFF1A${source.reason}`);
+        const imageStamp = source.imageSource === "shape" ? "\uFF0C\u56FE\u7247\uFF1A\u5F62\u72B6\u5BFC\u51FA" : source.imageSource === "slide-crop" ? "\uFF0C\u56FE\u7247\uFF1A\u6574\u9875\u88C1\u526A" : "";
+        replicaInfo.textContent = `${source.name}\uFF08${source.summary.type}${imageStamp}\uFF09` + (source.supported ? "" : `\uFF1A${source.reason}`);
         btnReplicaAll.disabled = !source.supported;
         btnReplicaSelected.disabled = !source.supported;
         if (!source.supported) replicaSummary.textContent = "\u8BE5\u7C7B\u578B\u6682\u4E0D\u652F\u6301\u8DE8\u9875\u590D\u5236\uFF0C\u8BE6\u89C1\u4E0A\u65B9\u539F\u56E0";
