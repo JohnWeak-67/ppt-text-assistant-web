@@ -1601,6 +1601,36 @@
         return slide ? typeof slide.getImageAsBase64 === "function" : "no slide";
       })
     );
+    await capture(
+      "createTextBox",
+      async () => PowerPoint.run(async (context) => {
+        const slide = typeof context.presentation.getActiveSlideOrNullObject === "function" ? context.presentation.getActiveSlideOrNullObject() : context.presentation.slides.getItemAt(0);
+        const shape = slide.shapes.addTextBox("MasterHub self-test", {
+          left: 0,
+          top: 0,
+          width: 80,
+          height: 24
+        });
+        await context.sync();
+        const id = String(shape.id);
+        shape.delete();
+        await context.sync();
+        return { created: id, deleted: true };
+      })
+    );
+    await capture(
+      "createImage",
+      async () => PowerPoint.run(async (context) => {
+        const slide = typeof context.presentation.getActiveSlideOrNullObject === "function" ? context.presentation.getActiveSlideOrNullObject() : context.presentation.slides.getItemAt(0);
+        const dot = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+        const shape = slide.shapes.addImage(dot, { left: 0, top: 0, width: 8, height: 8 });
+        await context.sync();
+        const id = String(shape.id);
+        shape.delete();
+        await context.sync();
+        return { created: id, deleted: true };
+      })
+    );
     await capture("readSource", async () => {
       const source = await readReplicaSource();
       if (!source) return "nothing selected";
@@ -1699,48 +1729,76 @@
       }
     }
     if (source.kind === "group") {
-      const created = (source.children ?? []).filter((child) => child.supported).map((child) => createShape(shapes, child));
+      const children = (source.children ?? []).filter((child) => child.supported);
+      const created = children.map((child) => createBasic(shapes, child));
       if (created.length === 0) return [];
+      await context.sync();
+      try {
+        created.forEach((shape2, index) => applyStyle(shape2, children[index]));
+        await context.sync();
+      } catch (error) {
+        console.error("[replica] group styling skipped", error);
+      }
       try {
         if (typeof shapes.addGroup === "function") {
           const group = shapes.addGroup(created);
           group.name = source.name;
           group.rotation = source.rotation;
+          await context.sync();
         }
-      } catch {
+      } catch (error) {
+        console.error("[replica] addGroup failed", error);
       }
-      return created.map((shape2) => shape2.id);
+      return created.map((shape2) => String(shape2.id));
     }
-    const shape = createShape(shapes, source);
-    return [shape.id];
+    const shape = createBasic(shapes, source);
+    await context.sync();
+    try {
+      applyStyle(shape, source);
+      await context.sync();
+    } catch (error) {
+      console.error("[replica] styling skipped", error);
+    }
+    return [String(shape.id)];
   }
-  function createShape(shapes, source) {
+  function createBasic(shapes, source) {
     const options = { left: source.left, top: source.top, width: source.width, height: source.height };
-    let shape;
-    if (source.kind === "textBox") {
-      shape = shapes.addTextBox(source.style.text ?? "", options);
-    } else if (source.kind === "image") {
-      shape = shapes.addImage(source.imageBase64 ?? "", options);
-    } else {
-      shape = shapes.addGeometricShape(source.geometricShapeType, options);
-      if (source.style.text) shape.textFrame.textRange.text = source.style.text;
-    }
-    shape.name = source.name;
-    shape.rotation = source.rotation;
+    if (source.kind === "textBox") return shapes.addTextBox(source.style.text ?? "", options);
+    if (source.kind === "image") return shapes.addImage(source.imageBase64 ?? "", options);
+    const shape = shapes.addGeometricShape(source.geometricShapeType, options);
+    if (source.style.text) shape.textFrame.textRange.text = source.style.text;
+    return shape;
+  }
+  function applyStyle(shape, source) {
     const style = source.style;
-    if (style.fillType === "Solid" && style.fillColor) {
-      shape.fill.setSolidColor(style.fillColor);
-      if (typeof style.fillTransparency === "number") shape.fill.transparency = style.fillTransparency;
+    try {
+      shape.name = source.name;
+    } catch {
     }
-    if (style.lineColor) shape.lineFormat.color = style.lineColor;
-    if (typeof style.lineWeight === "number") shape.lineFormat.weight = style.lineWeight;
+    try {
+      shape.rotation = source.rotation;
+    } catch {
+    }
+    try {
+      if (style.fillType === "Solid" && style.fillColor) {
+        shape.fill.setSolidColor(style.fillColor);
+        if (typeof style.fillTransparency === "number") shape.fill.transparency = style.fillTransparency;
+      }
+    } catch {
+    }
+    try {
+      if (style.lineColor) shape.lineFormat.color = style.lineColor;
+      if (typeof style.lineWeight === "number") shape.lineFormat.weight = style.lineWeight;
+    } catch {
+    }
     let range;
     try {
       range = shape.textFrame?.textRange;
     } catch {
       range = void 0;
     }
-    if (range) {
+    if (!range) return;
+    try {
       if (style.fontName) range.font.name = style.fontName;
       if (typeof style.fontSize === "number") range.font.size = style.fontSize;
       if (typeof style.fontBold === "boolean") range.font.bold = style.fontBold;
@@ -1748,8 +1806,8 @@
       if (style.fontUnderline !== void 0) range.font.underline = style.fontUnderline;
       if (style.fontColor) range.font.color = style.fontColor;
       if (style.alignment) range.paragraphFormat.alignment = style.alignment;
+    } catch {
     }
-    return shape;
   }
   async function undoLastReplication() {
     if (lastCreated.length === 0) return { deleted: 0, failures: 0 };
@@ -2628,9 +2686,8 @@
   }
 
   // src/taskpane.ts
-  var appVersion = window.MasterHub?.__version ?? "unknown";
   var $ = (id) => document.getElementById(id);
-  window.MasterHub = { ...batch_object_exports, __version: "1.8.3" };
+  window.MasterHub = { ...batch_object_exports, __version: "1.8.4" };
   async function getSelectedText() {
     let text = null;
     await PowerPoint.run(async (context) => {
@@ -2704,7 +2761,7 @@
   Office.onReady(() => {
     const docUrl = Office.context && Office.context.document ? Office.context.document.url : "";
     $("doc-name").textContent = "\u5F53\u524D\uFF1A" + (docUrl ? docUrl.split("/").pop() : "\u672A\u547D\u540D");
-    $("build-version").textContent = `v${appVersion}`;
+    $("build-version").textContent = `v${window.MasterHub?.__version ?? "unknown"}`;
     $("btn-hard-reload").addEventListener("click", () => {
       const url = new URL(window.location.href);
       url.searchParams.set("t", Date.now().toString(36));
@@ -3056,7 +3113,8 @@
         const report = await replicateToSlides(replicaSource, scope, {
           replaceSame: replicaReplace.checked
         });
-        replicaSummary.textContent = `\u5DF2\u590D\u5236\u5230 ${report.slides} \u9875\uFF08\u65B0\u5EFA ${report.created} \u4E2A\uFF09` + (report.skipped ? `\uFF0C\u8DF3\u8FC7 ${report.skipped}` : "") + (report.failures.length ? `\uFF0C\u5931\u8D25 ${report.failures.length}\uFF08\u7B2C ${report.failures.map((f) => f.slideIndex + 1).join("\u3001")} \u9875\uFF09` : "") + (report.notes.length ? `\uFF1B${report.notes.join("\uFF1B")}` : "");
+        replicaSummary.textContent = `\u5DF2\u590D\u5236\u5230 ${report.slides} \u9875\uFF08\u65B0\u5EFA ${report.created} \u4E2A\uFF09` + (report.skipped ? `\uFF0C\u8DF3\u8FC7 ${report.skipped}` : "") + (report.failures.length ? `\uFF0C\u5931\u8D25 ${report.failures.length}\uFF08\u7B2C ${report.failures.map((f) => f.slideIndex + 1).join("\u3001")} \u9875\uFF09\uFF1B\u9996\u4E2A\u9519\u8BEF\uFF1A${report.failures[0].message}` : "") + (report.notes.length ? `\uFF1B${report.notes.join("\uFF1B")}` : "");
+        if (report.failures.length > 0) console.error("[replica] failures", report.failures);
         btnReplicaUndo.disabled = !hasReplicationHistory();
       } catch (e) {
         console.error("[replica] replication failed", e);
