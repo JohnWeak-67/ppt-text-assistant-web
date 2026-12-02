@@ -4,7 +4,7 @@
   <meta charset="utf-8" />
   <meta http-equiv="X-UA-Compatible" content="IE=edge" />
   <title>Master Hub</title>
-  <link rel="stylesheet" href="taskpane.css?v=mx5y73wo" />
+  <link rel="stylesheet" href="taskpane.css?v=mx5zauyo" />
   <script src="https://appsforoffice.microsoft.com/lib/1/hosted/office.js"></script>
 </head>
 <body>
@@ -94,6 +94,42 @@
     <ul id="batch-list" class="issues"></ul>
   </section>
 
-  <script src="taskpane.js?v=mx5y73wo"></script>
+  <section class="tool-section">
+    <div class="section-heading">
+      <span class="section-icon" aria-hidden="true">
+        <svg viewBox="0 0 24 24" fill="none">
+          <rect x="3" y="5" width="8" height="6" rx="1.2" />
+          <rect x="13" y="7" width="8" height="6" rx="1.2" />
+          <rect x="8" y="14" width="8" height="6" rx="1.2" />
+          <path d="M7 11V14" />
+          <path d="M17 13V14" />
+        </svg>
+      </span>
+      <h2>跨页复制</h2>
+    </div>
+    <p class="hint">选一个对象，把同样的位置/尺寸/样式复制到其他页；只新增，不删除原对象。</p>
+
+    <div class="row">
+      <button id="replica-ref" class="ghost">读取参考对象</button>
+    </div>
+    <p id="replica-info" class="status">未读取</p>
+
+    <div class="row">
+      <button id="replica-all" disabled>复制到全部页</button>
+      <button id="replica-selected" class="ghost" disabled>复制到选中页</button>
+    </div>
+
+    <div class="row checks">
+      <label><input id="replica-replace" type="checkbox" /> 先删除目标页同名对象</label>
+    </div>
+
+    <div class="row">
+      <button id="replica-undo" class="ghost" disabled>撤销上一次复制</button>
+    </div>
+
+    <p id="replica-summary" class="status"></p>
+  </section>
+
+  <script src="taskpane.js?v=mx5zauyo"></script>
 </body>
 </html>

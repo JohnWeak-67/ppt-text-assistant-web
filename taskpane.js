@@ -744,10 +744,12 @@
     findMatches: () => findMatches,
     foldCase: () => foldCase,
     groupBySlide: () => groupBySlide,
+    hasReplicationHistory: () => hasReplicationHistory,
     hideObjects: () => hideObjects,
     inSlideScope: () => inSlideScope,
     isHideSupported: () => isHideSupported,
     labelForCategory: () => labelForCategory,
+    listReplicaTargets: () => listReplicaTargets,
     locateHit: () => locateHit,
     locateObject: () => locateObject,
     makeProgress: () => makeProgress,
@@ -772,8 +774,12 @@
     progressRatio: () => progressRatio,
     readHidden: () => readHidden,
     readReferenceObject: () => readReferenceObject,
+    readReplicaSource: () => readReplicaSource,
     readSelection: () => readSelection,
     readShapeTags: () => readShapeTags,
+    replicaSupportReason: () => replicaSupportReason,
+    replicateToSlides: () => replicateToSlides,
+    resetReplicationHistory: () => resetReplicationHistory,
     resolveScanOptions: () => resolveScanOptions,
     scanPresentation: () => scanPresentation,
     selectSlide: () => selectSlide,
@@ -783,6 +789,7 @@
     summarizeShape: () => summarizeShape,
     toSpaceScanInputs: () => toSpaceScanInputs,
     trimText: () => trimText,
+    undoLastReplication: () => undoLastReplication,
     validateCriteria: () => validateCriteria
   });
 
@@ -1300,6 +1307,385 @@
     if (groups > 0) parts.push(`\u5176\u4E2D ${groups} \u4E2A\u7EC4\u5408`);
     if (hidden > 0) parts.push(`${hidden} \u4E2A\u5DF2\u9690\u85CF`);
     return parts.join(" \xB7 ");
+  }
+
+  // src/batch-object/replicator.ts
+  var lastCreated = [];
+  function resetReplicationHistory() {
+    lastCreated = [];
+  }
+  function hasReplicationHistory() {
+    return lastCreated.length > 0;
+  }
+  function replicaSupportReason(type, geometricShapeType) {
+    const key = type.toLowerCase();
+    if (key === "textbox" || key === "geometricshape") {
+      if (key === "geometricshape" && !geometricShapeType) return "\u65E0\u6CD5\u8BFB\u53D6\u5F62\u72B6\u7684\u51E0\u4F55\u7C7B\u578B";
+      return void 0;
+    }
+    if (key === "image") return void 0;
+    if (key === "group") return void 0;
+    return `\u4E0D\u652F\u6301\u590D\u5236 ${type} \u7C7B\u578B\u7684\u5BF9\u8C61\uFF08\u4EC5\u652F\u6301\u6587\u672C\u6846\u3001\u51E0\u4F55\u5F62\u72B6\u3001\u56FE\u7247\u4E0E\u7EC4\u5408\uFF09`;
+  }
+  function isImageExporter(shape) {
+    return typeof shape.getImageAsBase64 === "function";
+  }
+  async function readReplicaSource() {
+    return PowerPoint.run(async (context) => {
+      const selected = context.presentation.getSelectedShapes();
+      selected.load("items/id");
+      await context.sync();
+      const first = (selected.items ?? [])[0];
+      if (!first) return null;
+      return readShapeSource(first, context);
+    });
+  }
+  async function readShapeSource(shape, context) {
+    const slide = shape.getParentSlide();
+    slide.load("id,index,width,height");
+    shape.load("left,top,width,height,rotation,name,type");
+    try {
+      shape.load("fill/type,fill/foregroundColor,fill/transparency");
+      shape.load("lineFormat/color,lineFormat/weight");
+      shape.load("geometricShapeType");
+    } catch {
+    }
+    await context.sync();
+    const shapeType = String(shape.type ?? "");
+    const kind = kindOf(shapeType);
+    const base = buildSource(shape, slide, shapeType, kind);
+    if (!base.supported) return base;
+    if (kind === "image") {
+      await attachImage(base, shape, context);
+    } else if (kind === "group") {
+      await attachChildren(base, shape, context);
+    }
+    return base;
+  }
+  function kindOf(shapeType) {
+    const key = shapeType.toLowerCase();
+    if (key === "textbox") return "textBox";
+    if (key === "geometricshape") return "geometricShape";
+    if (key === "image") return "image";
+    if (key === "group") return "group";
+    return "textBox";
+  }
+  function buildSource(shape, slide, shapeType, kind) {
+    const style = {
+      fillType: readString(shape.fill?.type),
+      fillColor: readString(shape.fill?.foregroundColor),
+      fillTransparency: readNumber(shape.fill?.transparency),
+      lineColor: readString(shape.lineFormat?.color),
+      lineWeight: readNumber(shape.lineFormat?.weight)
+    };
+    try {
+      const range = shape.textFrame?.textRange;
+      if (range) {
+        style.text = String(range.text ?? "");
+        const font = range.font;
+        if (font) {
+          style.fontName = readString(font.name);
+          style.fontSize = readNumber(font.size);
+          style.fontBold = readBoolean(font.bold);
+          style.fontItalic = readBoolean(font.italic);
+          style.fontUnderline = typeof font.underline === "string" ? font.underline : readBoolean(font.underline);
+          style.fontColor = readString(font.color);
+        }
+        style.alignment = readString(range.paragraphFormat?.alignment);
+      }
+    } catch {
+    }
+    const geometric = readString(shape.geometricShapeType);
+    const reason = replicaSupportReason(shapeType, geometric);
+    return {
+      summary: {
+        slideIndex: Number(slide.index) + 1,
+        slideId: String(slide.id),
+        shapeId: String(shape.id),
+        name: String(shape.name ?? ""),
+        type: shapeType,
+        left: toNumber(shape.left, 0),
+        top: toNumber(shape.top, 0),
+        width: toNumber(shape.width, 0),
+        height: toNumber(shape.height, 0),
+        category: classifyShape(shapeType, style.fillType),
+        textKind: canHaveTextFrame(shapeType) ? "frame" : "none",
+        tags: {},
+        level: 0
+      },
+      kind,
+      name: String(shape.name ?? ""),
+      left: toNumber(shape.left, 0),
+      top: toNumber(shape.top, 0),
+      width: toNumber(shape.width, 0),
+      height: toNumber(shape.height, 0),
+      rotation: toNumber(shape.rotation, 0),
+      style,
+      geometricShapeType: geometric,
+      supported: reason === void 0,
+      reason
+    };
+  }
+  async function attachImage(source, shape, context) {
+    if (isImageExporter(shape)) {
+      try {
+        const px = Math.max(1, Math.round(source.width * 2));
+        const result = shape.getImageAsBase64({ width: px, height: Math.max(1, Math.round(source.height * 2)) });
+        await context.sync();
+        const value = String(result.value ?? "");
+        if (value) {
+          source.imageBase64 = toDataUrl(value);
+          source.imageSource = "shape";
+          return;
+        }
+      } catch {
+      }
+    }
+    try {
+      source.imageBase64 = await captureSlideRegion(source);
+      source.imageSource = "slide-crop";
+    } catch (error) {
+      source.supported = false;
+      source.reason = `\u65E0\u6CD5\u5BFC\u51FA\u56FE\u7247\uFF08\u9700\u8981 PowerPointApi 1.10 \u6216 1.8 \u7684\u5E7B\u706F\u7247\u5BFC\u51FA\uFF09\uFF1A${error instanceof Error ? error.message : String(error)}`;
+    }
+  }
+  async function captureSlideRegion(source) {
+    if (typeof document === "undefined" || typeof document.createElement !== "function") {
+      throw new Error("\u5F53\u524D\u73AF\u5883\u4E0D\u652F\u6301\u753B\u5E03\u88C1\u526A");
+    }
+    const exportWidth = 1600;
+    const data = await PowerPoint.run(async (context) => {
+      const slide = context.presentation.slides.getItem(source.summary.slideId);
+      slide.load("width,height");
+      await context.sync();
+      const result = slide.getImageAsBase64({ width: exportWidth });
+      await context.sync();
+      return {
+        value: String(result.value ?? ""),
+        slideWidth: Number(slide.width) || 960,
+        slideHeight: Number(slide.height) || 540
+      };
+    });
+    if (!data.value) throw new Error("\u5E7B\u706F\u7247\u5BFC\u51FA\u4E3A\u7A7A");
+    const image = new Image();
+    image.src = toDataUrl(data.value);
+    if (typeof image.decode === "function") await image.decode();
+    const scaleX = image.width / data.slideWidth;
+    const scaleY = image.height / data.slideHeight;
+    const sx = Math.max(0, source.left * scaleX);
+    const sy = Math.max(0, source.top * scaleY);
+    const sw = Math.max(1, source.width * scaleX);
+    const sh = Math.max(1, source.height * scaleY);
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.max(1, Math.round(sw));
+    canvas.height = Math.max(1, Math.round(sh));
+    const ctx = canvas.getContext("2d");
+    if (!ctx) throw new Error("\u65E0\u6CD5\u521B\u5EFA\u753B\u5E03\u4E0A\u4E0B\u6587");
+    ctx.drawImage(image, sx, sy, sw, sh, 0, 0, canvas.width, canvas.height);
+    return canvas.toDataURL("image/png");
+  }
+  async function attachChildren(source, shape, context) {
+    try {
+      shape.group.shapes.load(
+        "items/id,items/name,items/type,items/left,items/top,items/width,items/height,items/rotation"
+      );
+      await context.sync();
+      const children = shape.group.shapes.items ?? [];
+      const built = [];
+      for (const child of children) {
+        const childSource = await readShapeSource(child, context);
+        built.push(childSource);
+      }
+      source.children = built;
+      const unsupportedChild = built.find((child) => !child.supported);
+      if (unsupportedChild) {
+        source.supported = false;
+        source.reason = `\u7EC4\u5408\u5185\u5305\u542B\u65E0\u6CD5\u590D\u5236\u7684\u5BF9\u8C61\uFF1A${unsupportedChild.reason ?? unsupportedChild.kind}`;
+      }
+    } catch (error) {
+      source.supported = false;
+      source.reason = `\u65E0\u6CD5\u8BFB\u53D6\u7EC4\u5408\u5185\u90E8\u5BF9\u8C61\uFF1A${error instanceof Error ? error.message : String(error)}`;
+    }
+  }
+  async function listReplicaTargets(source, scope) {
+    return PowerPoint.run(async (context) => {
+      let items;
+      if (scope === "selected") {
+        const selected = context.presentation.getSelectedSlides();
+        selected.load("items/id,items/index");
+        await context.sync();
+        items = selected.items ?? [];
+      } else {
+        const slides = context.presentation.slides;
+        slides.load("items/id,items/index");
+        await context.sync();
+        items = slides.items ?? [];
+      }
+      return items.map((slide) => ({ slideId: String(slide.id), index: Number(slide.index) })).filter((slide) => slide.slideId !== source.summary.slideId);
+    });
+  }
+  async function replicateToSlides(source, scope, options = {}) {
+    const report = { created: 0, slides: 0, skipped: 0, failures: [], notes: [] };
+    if (source.imageSource === "slide-crop") {
+      report.notes.push("\u56FE\u7247\u901A\u8FC7\u6574\u9875\u5BFC\u51FA\u88C1\u526A\u83B7\u5F97\uFF0C\u53EF\u80FD\u5305\u542B\u80CC\u666F\uFF1B\u5982\u9700\u900F\u660E\u80CC\u666F\u8BF7\u5347\u7EA7\u5230 PowerPointApi 1.10");
+    }
+    if (!source.supported) {
+      report.skipped = 1;
+      return report;
+    }
+    const targets = await listReplicaTargets(source, scope);
+    const size = Math.max(1, options.batchSize ?? 8);
+    lastCreated = [];
+    for (let offset = 0; offset < targets.length; offset += size) {
+      const chunk2 = targets.slice(offset, offset + size);
+      try {
+        const created = await PowerPoint.run(async (context) => {
+          const slides = context.presentation.slides;
+          const refs = [];
+          for (const target of chunk2) {
+            const slide = slides.getItem(target.slideId);
+            const shapeIds = await createOnSlide(context, slide, source, options.replaceSame === true);
+            if (shapeIds.length > 0) {
+              refs.push({ slideId: target.slideId, shapeIds, slideIndex: target.index });
+            }
+          }
+          await context.sync();
+          lastCreated.push(...refs);
+          return chunk2.length;
+        });
+        report.created += created;
+        report.slides += chunk2.length;
+      } catch {
+        for (const target of chunk2) {
+          try {
+            const ids = await PowerPoint.run(async (context) => {
+              const slide = context.presentation.slides.getItem(target.slideId);
+              const shapeIds = await createOnSlide(context, slide, source, options.replaceSame === true);
+              await context.sync();
+              return shapeIds;
+            });
+            if (ids.length > 0) lastCreated.push({ slideId: target.slideId, shapeIds: ids, slideIndex: target.index });
+            report.created += 1;
+            report.slides += 1;
+          } catch (error) {
+            report.failures.push({
+              slideIndex: target.index,
+              message: error instanceof Error ? error.message : String(error)
+            });
+          }
+        }
+      }
+    }
+    return report;
+  }
+  async function createOnSlide(context, slide, source, replaceSame) {
+    const shapes = slide.shapes;
+    if (replaceSame && source.name) {
+      try {
+        shapes.load("items/id,items/name");
+        await context.sync();
+        const matches = (shapes.items ?? []).filter((item) => String(item.name ?? "") === source.name);
+        for (const match of matches) shapes.getItem(String(match.id)).delete();
+        if (matches.length > 0) await context.sync();
+      } catch {
+      }
+    }
+    if (source.kind === "group") {
+      const created = (source.children ?? []).filter((child) => child.supported).map((child) => createShape(shapes, child));
+      if (created.length === 0) return [];
+      try {
+        if (typeof shapes.addGroup === "function") {
+          const group = shapes.addGroup(created);
+          group.name = source.name;
+          group.rotation = source.rotation;
+        }
+      } catch {
+      }
+      return created.map((shape2) => shape2.id);
+    }
+    const shape = createShape(shapes, source);
+    return [shape.id];
+  }
+  function createShape(shapes, source) {
+    const options = { left: source.left, top: source.top, width: source.width, height: source.height };
+    let shape;
+    if (source.kind === "textBox") {
+      shape = shapes.addTextBox(source.style.text ?? "", options);
+    } else if (source.kind === "image") {
+      shape = shapes.addImage(source.imageBase64 ?? "", options);
+    } else {
+      shape = shapes.addGeometricShape(source.geometricShapeType, options);
+      if (source.style.text) shape.textFrame.textRange.text = source.style.text;
+    }
+    shape.name = source.name;
+    shape.rotation = source.rotation;
+    const style = source.style;
+    if (style.fillType === "Solid" && style.fillColor) {
+      shape.fill.setSolidColor(style.fillColor);
+      if (typeof style.fillTransparency === "number") shape.fill.transparency = style.fillTransparency;
+    }
+    if (style.lineColor) shape.lineFormat.color = style.lineColor;
+    if (typeof style.lineWeight === "number") shape.lineFormat.weight = style.lineWeight;
+    let range;
+    try {
+      range = shape.textFrame?.textRange;
+    } catch {
+      range = void 0;
+    }
+    if (range) {
+      if (style.fontName) range.font.name = style.fontName;
+      if (typeof style.fontSize === "number") range.font.size = style.fontSize;
+      if (typeof style.fontBold === "boolean") range.font.bold = style.fontBold;
+      if (typeof style.fontItalic === "boolean") range.font.italic = style.fontItalic;
+      if (style.fontUnderline !== void 0) range.font.underline = style.fontUnderline;
+      if (style.fontColor) range.font.color = style.fontColor;
+      if (style.alignment) range.paragraphFormat.alignment = style.alignment;
+    }
+    return shape;
+  }
+  async function undoLastReplication() {
+    if (lastCreated.length === 0) return { deleted: 0, failures: 0 };
+    let deleted = 0;
+    let failures = 0;
+    const snapshot = lastCreated;
+    lastCreated = [];
+    for (const ref of snapshot) {
+      try {
+        await PowerPoint.run(async (context) => {
+          const shapes = context.presentation.slides.getItem(ref.slideId).shapes;
+          for (const shapeId of ref.shapeIds) {
+            try {
+              shapes.getItem(shapeId).delete();
+              deleted += 1;
+            } catch {
+              failures += 1;
+            }
+          }
+          await context.sync();
+        });
+      } catch {
+        failures += ref.shapeIds.length;
+      }
+    }
+    return { deleted, failures };
+  }
+  function toDataUrl(value) {
+    if (value.startsWith("data:")) return value;
+    return `data:image/png;base64,${value}`;
+  }
+  function toNumber(value, fallback) {
+    const parsed = Number(value);
+    return Number.isFinite(parsed) ? parsed : fallback;
+  }
+  function readNumber(value) {
+    const parsed = Number(value);
+    return Number.isFinite(parsed) ? parsed : void 0;
+  }
+  function readString(value) {
+    return typeof value === "string" && value.length > 0 ? value : void 0;
+  }
+  function readBoolean(value) {
+    return typeof value === "boolean" ? value : void 0;
   }
 
   // src/batch-object/scanner.ts
@@ -2135,7 +2521,7 @@
 
   // src/taskpane.ts
   var $ = (id) => document.getElementById(id);
-  window.MasterHub = { ...batch_object_exports, __version: "1.6.1" };
+  window.MasterHub = { ...batch_object_exports, __version: "1.8.0" };
   async function getSelectedText() {
     let text = null;
     await PowerPoint.run(async (context) => {
@@ -2514,6 +2900,66 @@
         return;
       }
       await restoreObjects(selected);
+    });
+    let replicaSource = null;
+    const replicaInfo = $("replica-info");
+    const replicaSummary = $("replica-summary");
+    const btnReplicaAll = $("replica-all");
+    const btnReplicaSelected = $("replica-selected");
+    const btnReplicaUndo = $("replica-undo");
+    const replicaReplace = $("replica-replace");
+    $("replica-ref").addEventListener("click", async () => {
+      replicaInfo.textContent = "\u8BFB\u53D6\u4E2D\u2026";
+      replicaSummary.textContent = "";
+      try {
+        const source = await readReplicaSource();
+        if (!source) {
+          replicaSource = null;
+          replicaInfo.textContent = "\u672A\u9009\u4E2D\u5BF9\u8C61";
+          btnReplicaAll.disabled = true;
+          btnReplicaSelected.disabled = true;
+          return;
+        }
+        replicaSource = source;
+        replicaInfo.textContent = `${source.name}\uFF08${source.summary.type}\uFF09` + (source.supported ? "" : `\uFF1A${source.reason}`);
+        btnReplicaAll.disabled = !source.supported;
+        btnReplicaSelected.disabled = !source.supported;
+        if (!source.supported) replicaSummary.textContent = "\u8BE5\u7C7B\u578B\u6682\u4E0D\u652F\u6301\u8DE8\u9875\u590D\u5236\uFF0C\u8BE6\u89C1\u4E0A\u65B9\u539F\u56E0";
+      } catch (e) {
+        replicaSource = null;
+        replicaInfo.textContent = "\u8BFB\u53D6\u5931\u8D25\uFF1A" + String(e);
+        btnReplicaAll.disabled = true;
+        btnReplicaSelected.disabled = true;
+      }
+    });
+    const runReplica = async (scope) => {
+      if (!replicaSource) return;
+      replicaSummary.textContent = scope === "all" ? "\u590D\u5236\u5230\u5168\u90E8\u9875\u2026" : "\u590D\u5236\u5230\u9009\u4E2D\u9875\u2026";
+      try {
+        const report = await replicateToSlides(replicaSource, scope, {
+          replaceSame: replicaReplace.checked
+        });
+        replicaSummary.textContent = `\u5DF2\u590D\u5236\u5230 ${report.slides} \u9875\uFF08\u65B0\u5EFA ${report.created} \u4E2A\uFF09` + (report.skipped ? `\uFF0C\u8DF3\u8FC7 ${report.skipped}` : "") + (report.failures.length ? `\uFF0C\u5931\u8D25 ${report.failures.length}\uFF08\u7B2C ${report.failures.map((f) => f.slideIndex + 1).join("\u3001")} \u9875\uFF09` : "") + (report.notes.length ? `\uFF1B${report.notes.join("\uFF1B")}` : "");
+        btnReplicaUndo.disabled = !hasReplicationHistory();
+      } catch (e) {
+        replicaSummary.textContent = "\u590D\u5236\u5931\u8D25\uFF1A" + String(e);
+      }
+    };
+    btnReplicaAll.addEventListener("click", async () => {
+      await runReplica("all");
+    });
+    btnReplicaSelected.addEventListener("click", async () => {
+      await runReplica("selected");
+    });
+    btnReplicaUndo.addEventListener("click", async () => {
+      replicaSummary.textContent = "\u64A4\u9500\u4E2D\u2026";
+      try {
+        const result = await undoLastReplication();
+        replicaSummary.textContent = `\u5DF2\u64A4\u9500 ${result.deleted} \u4E2A` + (result.failures ? `\uFF0C\u5931\u8D25 ${result.failures}` : "");
+        btnReplicaUndo.disabled = !hasReplicationHistory();
+      } catch (e) {
+        replicaSummary.textContent = "\u64A4\u9500\u5931\u8D25\uFF1A" + String(e);
+      }
     });
   });
 })();
