@@ -1949,10 +1949,24 @@
           ids = [];
         }
         if (ids.includes(id)) {
-          level = id === summary.shapeId ? "shape" : "group";
-          return;
+          if (id === summary.shapeId) {
+            level = "shape";
+            return;
+          }
+          level = "group";
+          break;
         }
         level = "group";
+      }
+      if (isChild && canHaveTextFrame(summary.type)) {
+        try {
+          const root = slide.shapes.getItem(summary.parentIds[0]);
+          const child = root.group.shapes.getItem(summary.shapeId);
+          child.textFrame.textRange.setSelected();
+          await context.sync();
+          level = "text";
+        } catch {
+        }
       }
     });
     return level;
@@ -2121,7 +2135,7 @@
 
   // src/taskpane.ts
   var $ = (id) => document.getElementById(id);
-  window.MasterHub = { ...batch_object_exports, __version: "1.6.0" };
+  window.MasterHub = { ...batch_object_exports, __version: "1.6.1" };
   async function getSelectedText() {
     let text = null;
     await PowerPoint.run(async (context) => {
@@ -2275,7 +2289,7 @@
         li.addEventListener("click", async () => {
           try {
             const level = await locateHit(hit);
-            batchSummary.textContent = level === "shape" ? `\u5DF2\u9009\u4E2D\uFF1A\u7B2C${hit.summary.slideIndex}\u9875 \xB7 ${hit.summary.name}` : level === "group" ? `\u5DF2\u5B9A\u4F4D\uFF1A\u7B2C${hit.summary.slideIndex}\u9875 \xB7 ${hit.summary.name}\uFF08\u5728\u7EC4\u5408\u5185\uFF0C\u5DF2\u9009\u4E2D\u5916\u5C42\u7EC4\u5408\uFF09` : `\u5DF2\u8DF3\u5230\u7B2C${hit.summary.slideIndex}\u9875\uFF08\u5F53\u524D\u7248\u672C\u4E0D\u652F\u6301\u81EA\u52A8\u9009\u4E2D\uFF0C\u8BF7\u624B\u52A8\u70B9\u9009\uFF09`;
+            batchSummary.textContent = level === "shape" ? `\u5DF2\u9009\u4E2D\uFF1A\u7B2C${hit.summary.slideIndex}\u9875 \xB7 ${hit.summary.name}` : level === "text" ? `\u5DF2\u5B9A\u4F4D\uFF1A\u7B2C${hit.summary.slideIndex}\u9875 \xB7 ${hit.summary.name}\uFF08\u7EC4\u5408\u5185\u6587\u672C\uFF0C\u5149\u6807\u5DF2\u8FDB\u5165\u8BE5\u6587\u672C\u6846\uFF09` : level === "group" ? `\u5DF2\u5B9A\u4F4D\uFF1A\u7B2C${hit.summary.slideIndex}\u9875 \xB7 ${hit.summary.name}\uFF08\u5728\u7EC4\u5408\u5185\uFF0C\u5DF2\u9009\u4E2D\u5916\u5C42\u7EC4\u5408\uFF09` : `\u5DF2\u8DF3\u5230\u7B2C${hit.summary.slideIndex}\u9875\uFF08\u5F53\u524D\u7248\u672C\u4E0D\u652F\u6301\u81EA\u52A8\u9009\u4E2D\uFF0C\u8BF7\u624B\u52A8\u70B9\u9009\uFF09`;
           } catch (e) {
             batchSummary.textContent = "\u5B9A\u4F4D\u5931\u8D25\uFF1A" + String(e);
           }
