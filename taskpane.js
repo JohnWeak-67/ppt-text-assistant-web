@@ -1357,16 +1357,19 @@
       shape.load("geometricShapeType");
     } catch {
     }
-    try {
-      shape.load("textFrame/textRange/text");
-      shape.load(
-        "textFrame/textRange/font/name,textFrame/textRange/font/size,textFrame/textRange/font/bold,textFrame/textRange/font/italic,textFrame/textRange/font/underline,textFrame/textRange/font/color,textFrame/textRange/paragraphFormat/alignment"
-      );
-    } catch {
-    }
     await context.sync();
     const shapeType = String(shape.type ?? "");
     const kind = kindOf(shapeType);
+    if (canHaveTextFrame(shapeType)) {
+      try {
+        shape.load("textFrame/textRange/text");
+        shape.load(
+          "textFrame/textRange/font/name,textFrame/textRange/font/nameFarEast,textFrame/textRange/font/size,textFrame/textRange/font/bold,textFrame/textRange/font/italic,textFrame/textRange/font/underline,textFrame/textRange/font/color,textFrame/textRange/paragraphFormat/alignment"
+        );
+        await context.sync();
+      } catch {
+      }
+    }
     const base = buildSource(shape, slide, shapeType, kind);
     if (!base.supported) return base;
     if (kind === "image") {
@@ -1404,6 +1407,7 @@
         const font = range.font;
         if (font) {
           style.fontName = readString(font.name);
+          style.fontNameFarEast = readString(font.nameFarEast);
           style.fontSize = readNumber(font.size);
           style.fontBold = readBoolean(font.bold);
           style.fontItalic = readBoolean(font.italic);
@@ -1658,6 +1662,15 @@
         imageSource: source.imageSource,
         imageError: source.imageError,
         text: source.style.text,
+        font: {
+          name: source.style.fontName,
+          nameFarEast: source.style.fontNameFarEast,
+          size: source.style.fontSize,
+          bold: source.style.fontBold,
+          italic: source.style.fontItalic,
+          color: source.style.fontColor
+        },
+        alignment: source.style.alignment,
         children: source.children?.length ?? 0
       };
     });
@@ -1752,10 +1765,16 @@
       if (created.length === 0) return [];
       await context.sync();
       try {
-        created.forEach((shape2, index) => applyStyle(shape2, children[index]));
+        created.forEach((shape2, index) => applyGeometryStyle(shape2, children[index]));
         await context.sync();
       } catch (error) {
-        console.error("[replica] group styling skipped", error);
+        console.error("[replica] group geometry styling skipped", error);
+      }
+      try {
+        created.forEach((shape2, index) => applyTextStyle(shape2, children[index]));
+        await context.sync();
+      } catch (error) {
+        console.error("[replica] group text styling skipped", error);
       }
       try {
         if (typeof shapes.addGroup === "function") {
@@ -1772,10 +1791,16 @@
     const shape = createBasic(shapes, source);
     await context.sync();
     try {
-      applyStyle(shape, source);
+      applyGeometryStyle(shape, source);
       await context.sync();
     } catch (error) {
-      console.error("[replica] styling skipped", error);
+      console.error("[replica] geometry styling skipped", error);
+    }
+    try {
+      applyTextStyle(shape, source);
+      await context.sync();
+    } catch (error) {
+      console.error("[replica] text styling skipped", error);
     }
     return [String(shape.id)];
   }
@@ -1810,7 +1835,7 @@
     }
     throw new Error("\u5F53\u524D\u7248\u672C\u6CA1\u6709\u53EF\u7528\u7684\u63D2\u5165\u56FE\u7247 API\uFF08addImage / addPicture / fill.setImage \u5747\u4E0D\u53EF\u7528\uFF09");
   }
-  function applyStyle(shape, source) {
+  function applyGeometryStyle(shape, source) {
     const style = source.style;
     try {
       shape.name = source.name;
@@ -1822,8 +1847,11 @@
     }
     try {
       if (style.fillType === "Solid" && style.fillColor) {
-        shape.fill.setSolidColor(style.fillColor);
-        if (typeof style.fillTransparency === "number") shape.fill.transparency = style.fillTransparency;
+        if (typeof shape.fill?.setSolidColor === "function") shape.fill.setSolidColor(style.fillColor);
+        else if (shape.fill) shape.fill.foregroundColor = style.fillColor;
+        if (typeof style.fillTransparency === "number" && shape.fill) {
+          shape.fill.transparency = style.fillTransparency;
+        }
       }
     } catch {
     }
@@ -1832,6 +1860,9 @@
       if (typeof style.lineWeight === "number") shape.lineFormat.weight = style.lineWeight;
     } catch {
     }
+  }
+  function applyTextStyle(shape, source) {
+    const style = source.style;
     let range;
     try {
       range = shape.textFrame?.textRange;
@@ -1841,7 +1872,8 @@
     if (!range) return;
     try {
       if (style.fontName) range.font.name = style.fontName;
-      if (typeof style.fontSize === "number") range.font.size = style.fontSize;
+      if (style.fontNameFarEast) range.font.nameFarEast = style.fontNameFarEast;
+      if (typeof style.fontSize === "number" && style.fontSize > 0) range.font.size = style.fontSize;
       if (typeof style.fontBold === "boolean") range.font.bold = style.fontBold;
       if (typeof style.fontItalic === "boolean") range.font.italic = style.fontItalic;
       if (style.fontUnderline !== void 0) range.font.underline = style.fontUnderline;
@@ -2728,7 +2760,7 @@
 
   // src/taskpane.ts
   var $ = (id) => document.getElementById(id);
-  window.MasterHub = { ...batch_object_exports, __version: "1.8.5" };
+  window.MasterHub = { ...batch_object_exports, __version: "1.8.6" };
   async function getSelectedText() {
     let text = null;
     await PowerPoint.run(async (context) => {
