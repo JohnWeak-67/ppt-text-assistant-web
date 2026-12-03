@@ -1644,6 +1644,28 @@
       })
     );
     await capture(
+      "imageLine",
+      async () => PowerPoint.run(async (context) => {
+        const slide = typeof context.presentation.getActiveSlideOrNullObject === "function" ? context.presentation.getActiveSlideOrNullObject() : context.presentation.slides.getItemAt(0);
+        const dot = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+        const shape = slide.shapes.addGeometricShape("rectangle", { left: 0, top: 0, width: 8, height: 8 });
+        if (typeof shape.fill?.setImage === "function") shape.fill.setImage(dot);
+        hideOutline(shape);
+        await context.sync();
+        shape.lineFormat.load("visible,weight,transparency,style");
+        await context.sync();
+        const result2 = {
+          visible: shape.lineFormat.visible,
+          weight: shape.lineFormat.weight,
+          transparency: shape.lineFormat.transparency,
+          style: String(shape.lineFormat.style)
+        };
+        shape.delete();
+        await context.sync();
+        return result2;
+      })
+    );
+    await capture(
       "imageApis",
       async () => PowerPoint.run(async (context) => {
         const slide = typeof context.presentation.getActiveSlideOrNullObject === "function" ? context.presentation.getActiveSlideOrNullObject() : context.presentation.slides.getItemAt(0);
@@ -1876,6 +1898,11 @@
     }
   }
   function hideOutline(shape) {
+    try {
+      shape.lineFormat.set({ visible: false, weight: 0, transparency: 1 });
+      return;
+    } catch {
+    }
     try {
       shape.lineFormat.visible = false;
     } catch {
@@ -2794,7 +2821,7 @@
 
   // src/taskpane.ts
   var $ = (id) => document.getElementById(id);
-  window.MasterHub = { ...batch_object_exports, __version: "1.8.9" };
+  window.MasterHub = { ...batch_object_exports, __version: "1.9.0" };
   async function getSelectedText() {
     let text = null;
     await PowerPoint.run(async (context) => {
