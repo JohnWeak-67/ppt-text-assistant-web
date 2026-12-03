@@ -1357,6 +1357,13 @@
       shape.load("geometricShapeType");
     } catch {
     }
+    try {
+      shape.load("textFrame/textRange/text");
+      shape.load(
+        "textFrame/textRange/font/name,textFrame/textRange/font/size,textFrame/textRange/font/bold,textFrame/textRange/font/italic,textFrame/textRange/font/underline,textFrame/textRange/font/color,textFrame/textRange/paragraphFormat/alignment"
+      );
+    } catch {
+    }
     await context.sync();
     const shapeType = String(shape.type ?? "");
     const kind = kindOf(shapeType);
@@ -1631,6 +1638,16 @@
         return { created: id, deleted: true };
       })
     );
+    await capture(
+      "imageApis",
+      async () => PowerPoint.run(async (context) => {
+        const slide = typeof context.presentation.getActiveSlideOrNullObject === "function" ? context.presentation.getActiveSlideOrNullObject() : context.presentation.slides.getItemAt(0);
+        const shapes = slide.shapes;
+        return {
+          addMethods: Object.keys(shapes).filter((key) => key.startsWith("add"))
+        };
+      })
+    );
     await capture("readSource", async () => {
       const source = await readReplicaSource();
       if (!source) return "nothing selected";
@@ -1640,6 +1657,7 @@
         reason: source.reason,
         imageSource: source.imageSource,
         imageError: source.imageError,
+        text: source.style.text,
         children: source.children?.length ?? 0
       };
     });
@@ -1763,11 +1781,34 @@
   }
   function createBasic(shapes, source) {
     const options = { left: source.left, top: source.top, width: source.width, height: source.height };
-    if (source.kind === "textBox") return shapes.addTextBox(source.style.text ?? "", options);
-    if (source.kind === "image") return shapes.addImage(source.imageBase64 ?? "", options);
+    if (source.kind === "textBox") {
+      const shape2 = shapes.addTextBox(source.style.text ?? "", options);
+      if (source.style.text) {
+        try {
+          shape2.textFrame.textRange.text = source.style.text;
+        } catch {
+        }
+      }
+      return shape2;
+    }
+    if (source.kind === "image") {
+      return insertImage(shapes, source.imageBase64 ?? "", options);
+    }
     const shape = shapes.addGeometricShape(source.geometricShapeType, options);
     if (source.style.text) shape.textFrame.textRange.text = source.style.text;
     return shape;
+  }
+  function insertImage(shapes, base64, options) {
+    if (typeof shapes.addImage === "function") return shapes.addImage(base64, options);
+    if (typeof shapes.addPicture === "function") return shapes.addPicture(base64, options);
+    if (typeof shapes.addGeometricShape === "function") {
+      const shape = shapes.addGeometricShape("rectangle", options);
+      if (typeof shape.fill?.setImage === "function") {
+        shape.fill.setImage(base64);
+        return shape;
+      }
+    }
+    throw new Error("\u5F53\u524D\u7248\u672C\u6CA1\u6709\u53EF\u7528\u7684\u63D2\u5165\u56FE\u7247 API\uFF08addImage / addPicture / fill.setImage \u5747\u4E0D\u53EF\u7528\uFF09");
   }
   function applyStyle(shape, source) {
     const style = source.style;
@@ -2687,7 +2728,7 @@
 
   // src/taskpane.ts
   var $ = (id) => document.getElementById(id);
-  window.MasterHub = { ...batch_object_exports, __version: "1.8.4" };
+  window.MasterHub = { ...batch_object_exports, __version: "1.8.5" };
   async function getSelectedText() {
     let text = null;
     await PowerPoint.run(async (context) => {
