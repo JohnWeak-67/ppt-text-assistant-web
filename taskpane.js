@@ -1450,8 +1450,9 @@
     };
   }
   async function attachImage(source, shape, context) {
-    const px = Math.max(1, Math.round(source.width * 2));
-    const py = Math.max(1, Math.round(source.height * 2));
+    const scale = 6;
+    const px = Math.min(4096, Math.max(128, Math.round(source.width * scale)));
+    const py = Math.min(4096, Math.max(128, Math.round(source.height * scale)));
     const pngFormat = globalThis.PowerPoint?.ShapeGetImageFormatType?.png;
     const attempts = [];
     if (pngFormat !== void 0) attempts.push({ width: px, height: py, format: pngFormat });
@@ -1487,7 +1488,7 @@
     if (typeof document === "undefined" || typeof document.createElement !== "function") {
       throw new Error("\u5F53\u524D\u73AF\u5883\u4E0D\u652F\u6301\u753B\u5E03\u88C1\u526A");
     }
-    const exportWidth = 1600;
+    const exportWidth = 3840;
     const data = await PowerPoint.run(async (context) => {
       const slide = context.presentation.slides.getItem(source.summary.slideId);
       let slideWidth = 960;
@@ -1853,20 +1854,32 @@
       shape.rotation = source.rotation;
     } catch {
     }
-    try {
-      if (style.fillType === "Solid" && style.fillColor) {
-        if (typeof shape.fill?.setSolidColor === "function") shape.fill.setSolidColor(style.fillColor);
-        else if (shape.fill) shape.fill.foregroundColor = style.fillColor;
-        if (typeof style.fillTransparency === "number" && shape.fill) {
-          shape.fill.transparency = style.fillTransparency;
+    if (source.kind !== "image") {
+      try {
+        if (style.fillType === "Solid" && style.fillColor) {
+          if (typeof shape.fill?.setSolidColor === "function") shape.fill.setSolidColor(style.fillColor);
+          else if (shape.fill) shape.fill.foregroundColor = style.fillColor;
+          if (typeof style.fillTransparency === "number" && shape.fill) {
+            shape.fill.transparency = style.fillTransparency;
+          }
+        }
+      } catch {
+      }
+      try {
+        if (style.lineColor) shape.lineFormat.color = style.lineColor;
+        if (typeof style.lineWeight === "number") shape.lineFormat.weight = style.lineWeight;
+      } catch {
+      }
+    } else {
+      try {
+        if (typeof shape.lineFormat?.visible === "boolean") shape.lineFormat.visible = false;
+        else if (shape.lineFormat) shape.lineFormat.weight = 0;
+      } catch {
+        try {
+          shape.lineFormat.weight = 0;
+        } catch {
         }
       }
-    } catch {
-    }
-    try {
-      if (style.lineColor) shape.lineFormat.color = style.lineColor;
-      if (typeof style.lineWeight === "number") shape.lineFormat.weight = style.lineWeight;
-    } catch {
     }
   }
   function applyTextStyle(shape, source) {
@@ -2774,7 +2787,7 @@
 
   // src/taskpane.ts
   var $ = (id) => document.getElementById(id);
-  window.MasterHub = { ...batch_object_exports, __version: "1.8.7" };
+  window.MasterHub = { ...batch_object_exports, __version: "1.8.8" };
   async function getSelectedText() {
     let text = null;
     await PowerPoint.run(async (context) => {
