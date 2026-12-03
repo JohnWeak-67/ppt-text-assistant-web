@@ -1839,6 +1839,7 @@
       const shape = shapes.addGeometricShape("rectangle", options);
       if (typeof shape.fill?.setImage === "function") {
         shape.fill.setImage(raw);
+        hideOutline(shape);
         return shape;
       }
     }
@@ -1871,15 +1872,21 @@
       } catch {
       }
     } else {
-      try {
-        if (typeof shape.lineFormat?.visible === "boolean") shape.lineFormat.visible = false;
-        else if (shape.lineFormat) shape.lineFormat.weight = 0;
-      } catch {
-        try {
-          shape.lineFormat.weight = 0;
-        } catch {
-        }
-      }
+      hideOutline(shape);
+    }
+  }
+  function hideOutline(shape) {
+    try {
+      shape.lineFormat.visible = false;
+    } catch {
+    }
+    try {
+      shape.lineFormat.weight = 0;
+    } catch {
+    }
+    try {
+      shape.lineFormat.transparency = 1;
+    } catch {
     }
   }
   function applyTextStyle(shape, source) {
@@ -2787,7 +2794,7 @@
 
   // src/taskpane.ts
   var $ = (id) => document.getElementById(id);
-  window.MasterHub = { ...batch_object_exports, __version: "1.8.8" };
+  window.MasterHub = { ...batch_object_exports, __version: "1.8.9" };
   async function getSelectedText() {
     let text = null;
     await PowerPoint.run(async (context) => {

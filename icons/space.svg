@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg id="_图层_1" data-name="图层 1" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48.06 48.06">
+  <defs>
+    <style>
+      .cls-1 {
+        fill: #9c0a3d;
+      }
+
+      .cls-2 {
+        stroke-width: 1.5px;
+      }
+
+      .cls-2, .cls-3 {
+        stroke-miterlimit: 10;
+      }
+
+      .cls-2, .cls-3, .cls-4 {
+        stroke: #e30a3d;
+      }
+
+      .cls-2, .cls-4 {
+        fill: none;
+      }
+
+      .cls-3 {
+        fill: #510a18;
+        stroke-width: .5px;
+      }
+
+      .cls-4 {
+        stroke-linecap: round;
+        stroke-linejoin: round;
+        stroke-width: 2px;
+      }
+    </style>
+  </defs>
+  <circle class="cls-3" cx="24.03" cy="24.03" r="23.78"/>
+  <circle class="cls-2" cx="23.83" cy="23.31" r="7.58"/>
+  <line class="cls-4" x1="28.85" y1="29.45" x2="36.14" y2="36.73"/>
+  <rect class="cls-1" x="22.12" y="18.77" width="3.42" height="9.09"/>
+</svg>

@@ -105,6 +105,13 @@ body {
   stroke-linejoin: round;
 }
 
+.section-icon img {
+  width: 18px;
+  height: 18px;
+  display: block;
+  object-fit: contain;
+}
+
 .section-heading h2 {
   font-size: 14px;
   font-weight: 600;
