@@ -1464,7 +1464,7 @@
           await context.sync();
           const value = String(result.value ?? "");
           if (value) {
-            source.imageBase64 = toDataUrl(value);
+            source.imageBase64 = toRawBase64(value);
             source.imageSource = "shape";
             source.imageError = void 0;
             return;
@@ -1476,7 +1476,7 @@
     }
     source.imageError = lastShapeError ? lastShapeError instanceof Error ? lastShapeError.message : String(lastShapeError) : void 0;
     try {
-      source.imageBase64 = await captureSlideRegion(source);
+      source.imageBase64 = toRawBase64(await captureSlideRegion(source));
       source.imageSource = "slide-crop";
     } catch (error) {
       source.supported = false;
@@ -1661,6 +1661,7 @@
         reason: source.reason,
         imageSource: source.imageSource,
         imageError: source.imageError,
+        imageBytes: source.imageBase64?.length ?? 0,
         text: source.style.text,
         font: {
           name: source.style.fontName,
@@ -1824,12 +1825,19 @@
     return shape;
   }
   function insertImage(shapes, base64, options) {
-    if (typeof shapes.addImage === "function") return shapes.addImage(base64, options);
-    if (typeof shapes.addPicture === "function") return shapes.addPicture(base64, options);
+    const raw = toRawBase64(base64);
+    if (typeof shapes.addImage === "function") {
+      try {
+        return shapes.addImage(raw, options);
+      } catch {
+        return shapes.addImage(base64, options);
+      }
+    }
+    if (typeof shapes.addPicture === "function") return shapes.addPicture(raw, options);
     if (typeof shapes.addGeometricShape === "function") {
       const shape = shapes.addGeometricShape("rectangle", options);
       if (typeof shape.fill?.setImage === "function") {
-        shape.fill.setImage(base64);
+        shape.fill.setImage(raw);
         return shape;
       }
     }
@@ -1907,6 +1915,12 @@
       }
     }
     return { deleted, failures };
+  }
+  function toRawBase64(value) {
+    const marker = "base64,";
+    const index = value.indexOf(marker);
+    const raw = index >= 0 ? value.slice(index + marker.length) : value;
+    return raw.replace(/\s+/g, "");
   }
   function toDataUrl(value) {
     if (value.startsWith("data:")) return value;
@@ -2760,7 +2774,7 @@
 
   // src/taskpane.ts
   var $ = (id) => document.getElementById(id);
-  window.MasterHub = { ...batch_object_exports, __version: "1.8.6" };
+  window.MasterHub = { ...batch_object_exports, __version: "1.8.7" };
   async function getSelectedText() {
     let text = null;
     await PowerPoint.run(async (context) => {
